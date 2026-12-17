@@ -18,7 +18,9 @@ const Creative = ((M) => {
     const research=w?.artistResearch && sameName(w.artistResearch.name,w.name) ? w.artistResearch :
       ["ready","accepted"].includes(automatic?.status) ? automatic : null;
     if (!research || !sameName(research.name,w.name) || !Array.isArray(research.sources)) return [];
-    return research.sources.filter(s=>s && safeUrl(s.url) && typeof s.fact==="string" &&
+    const checked=research.identityCheck;
+    return research.sources.filter((s,i)=>(!checked || (Array.isArray(checked.indices) && checked.indices.includes(i))) &&
+      s && safeUrl(s.url) && typeof s.fact==="string" &&
       typeof s.project==="string" && [s.terms,s.links].every(a=>Array.isArray(a) && a.every(v=>typeof v==="string")));
   }
   function preview(text, writers) {

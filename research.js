@@ -24,7 +24,7 @@ const Research = ((M,C)=>{
     return r?.status||"manual";
   }
   function assess(writer,result) {
-    const base={name:writer.name,date:result.date||today(),sources:[]};
+    const base={name:writer.name,date:result.date||today(),identity:result.clear?"clear":"uncertain",sources:[]};
     if (!same(writer.name,result.name) || !result.sources?.length) return {...base,status:"missing"};
     const bio=M.norm(writer.bio);
     const appears=t=>M.norm(t).length>=4 && (" "+bio+" ").includes(" "+M.norm(t)+" ");

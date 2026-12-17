@@ -33,7 +33,8 @@ const ResearchUI=(()=>{
     by("web-meter").value=total-pending-running;
     const start=by("web-start");
     start.textContent=job?(job.pause?"Pausing…":"Pause research"):"Research missing profiles ("+pending+")";
-    start.disabled=job?job.pause:!pending;
+    by("identity-scan").disabled=comparing || !!job;
+    start.disabled=comparing || (job?job.pause:!pending);
     by("web-retry").hidden=!!job||!errors;
     by("web-refresh").hidden=!!job||!counts.due;
     by("web-review").disabled=!counts.review;
@@ -41,7 +42,7 @@ const ResearchUI=(()=>{
     by("web-auto").checked=automatic;
   }
   async function start(states) {
-    if(job || !active(account)) return;
+    if(job || comparing || !active(account)) return;
     const tasks=rows.filter(row=>states.includes(eligible(row)));
     if (!tasks.length) return;
     const user=account, current=job={pause:false};
@@ -73,13 +74,164 @@ const ResearchUI=(()=>{
   }
   function setUser(id) {
     job=null;
+    by("identity-results").hidden=true;
+    by("identity-results").replaceChildren();
     rows=[];
     account=id;
     automatic=!!id&&localStorage.getItem(autoKey())==="yes";
     by("web-status").textContent="";
     draw();
   }
+  // Compare the authenticated snapshot. Each save checks the exact row version
+  // from the preview, including when the user reverses a previous decision.
+  let comparing=false;
+  async function applyChecks(items,undo=false) {
+    const user=account, batch=crypto.randomUUID();
+    const panel=by("identity-results"),status=by("web-status");
+    if(comparing||!active(user)||job||!items.length) return;
+    comparing=true;
+    draw();
+    panel.querySelectorAll("button,input").forEach(el=>el.disabled=true);
+    let saved=0,skipped=0,errors=0,index=0;
+    const current=new Map(rows.map(r=>[r.id,r]));
+    const names=Identity.counts(rows.map(r=>r.data));
+    const valid=()=>active(user)&&!supabaseWriting&&!supabasePushTimeout&&!inlineEditingWriterId;
+    async function saveNext() {
+      while(valid() && index<items.length && errors<3) {
+        const item=items[index++], row=item.row;
+        try {
+          if(current.get(row.id)?.updated_at!==row.updated_at || row.data.researchAttempt ||
+            (!undo && Identity.compare(row.data,names)?.blocked!==false)) {skipped++;continue;}
+          const webResearch=undo?Identity.revert(Research.current(row.data)):Identity.decide(item,batch);
+          const updated=await Research.patch(supabaseClient,SHARED_OWNER_ID,row,{webResearch});
+          if(updated?.data?.webResearch?.status===webResearch.status) saved++;
+          else skipped++;
+        } catch {errors++;}
+        if(active(user)) status.textContent="Saved "+saved+" of "+items.length+" decisions…";
+      }
+    }
+    try {
+      await Promise.all(Array.from({length:4},saveNext));
+      if(!active(user)) return;
+      await pullSongwritersFromSupabase();
+      if(!active(user)) return;
+      panel.hidden=true;
+      panel.replaceChildren();
+      status.textContent=(undo?"Returned to review · ":"Activated · ")+saved+
+        " of "+items.length+" · "+skipped+" changed · "+errors+" errors · "+(items.length-index)+" not attempted. No paid lookups.";
+    } finally {
+      comparing=false;
+      draw();
+    }
+  }
+  function compareSaved() {
+    if(comparing || !active(account) || job) return;
+    const panel=by("identity-results");
+    panel.replaceChildren();
+    panel.hidden=false;
+    const matches=Identity.scan(rows);
+    const strong=matches.filter(m=>m.check.strong);
+    const restricted=matches.filter(m=>m.check.blocked);
+    const other=matches.filter(m=>!m.check.strong&&!m.check.blocked);
+    const previous=rows.filter(r=>r.data.webResearch?.identityCheck && r.data.webResearch.status==="ready" && !r.data.webResearch.proposal);
+    const title=draft("strong","","Saved source comparison");
+    const summary=draft("p","hint",matches.length+" pending profiles compared · "+strong.length+" strong matches · "+other.length+
+      " to inspect · "+restricted.length+" held for individual review");
+    const info=draft("p","hint","No new web searches or AI charges. Verify the checked artists before saving. Only checked findings will be used for musical preferences. Existing bios and required credits stay unchanged.");
+    const actions=draft("div","dna-actions");
+    const selection=new Map();
+    const save=button("Activate selected",()=>applyChecks([...selection.values()]));
+    const count=()=>{
+      save.disabled=!selection.size;
+      save.textContent="Activate selected ("+selection.size+")";
+    };
+    actions.append(save,button("Clear selection",()=>{
+      for(const el of panel.querySelectorAll('input[type="checkbox"]')) el.checked=false;
+      selection.clear();
+      count();
+    }),button("Close comparison",()=>{panel.hidden=true;panel.replaceChildren();}));
+    panel.append(title,summary,info,actions);
+    function group(label,items,open) {
+      if(!items.length) return;
+      const section=draft("details","identity-section");
+      section.open=open;
+      section.append(draft("summary","",label+" ("+items.length+")"));
+      const list=draft("div","identity-list");
+      for(const item of items) {
+        const {row,check}=item,w=row.data;
+        const card=draft("div","identity-row");
+        const head=draft("label","identity-name");
+        const box=draft("input");
+        box.type="checkbox";
+        box.disabled=check.blocked;
+        box.checked=check.strong;
+        box.setAttribute("aria-label","Use findings for "+w.name);
+        head.append(box,draft("strong","",w.name));
+        const details=draft("details","identity-evidence");
+        const signals=draft("summary","",check.why+" · "+check.domains+" source domains");
+        details.append(signals,draft("p","identity-bio",w.bio||"Bio unavailable"));
+        const findings=[];
+        const update=()=>{
+          const indices=findings.filter(f=>f.input.checked).map(f=>f.i);
+          box.checked=indices.length>0;
+          if(box.checked) selection.set(row.id,{row,check:{...check,indices}});
+          else selection.delete(row.id);
+          count();
+        };
+        for(const h of check.hits) {
+          const s=w.webResearch.sources[h.i];
+          const line=draft("p","identity-source");
+          const input=draft("input");
+          input.type="checkbox";
+          input.disabled=check.blocked||!check.indices.includes(h.i);
+          input.checked=box.checked&&!input.disabled;
+          input.setAttribute("aria-label","Use "+h.host+" for "+w.name);
+          input.onchange=update;
+          findings.push({input,i:h.i});
+          const url=draft("a","dna-source",h.host);
+          url.href=Creative.safeUrl(s.url);
+          url.target="_blank";url.rel="noopener noreferrer";
+          line.append(input,document.createTextNode(s.fact+" "),url);
+          if(input.disabled) line.append(document.createTextNode(" · Held"));
+          details.append(line);
+        }
+        box.onchange=()=>{
+          for (const {input} of findings) input.checked=!input.disabled&&box.checked;
+          update();
+        };
+        update();
+        card.append(head,details);
+        list.append(card);
+      }
+      section.append(list);
+      panel.append(section);
+    }
+    group("Matching titles or collaborators",strong,true);
+    group("Other possible matches",other,false);
+    group("Individual review required",restricted,false);
+    count();
+    const batches=new Map();
+    for(const row of previous) {
+      const check=row.data.webResearch.identityCheck;
+      if(!batches.has(check.batch)) batches.set(check.batch,[]);
+      batches.get(check.batch).push({row});
+    }
+    if(batches.size) {
+      const undo=draft("details","identity-section");
+      undo.append(draft("summary","","Undo saved comparisons"));
+      for(const items of [...batches.values()].sort((a,b)=>b[0].row.data.webResearch.identityCheck.at-a[0].row.data.webResearch.identityCheck.at)) {
+        const details=draft("details","identity-source");
+        const stamp=new Date(items[0].row.data.webResearch.identityCheck.at).toLocaleString();
+        details.append(draft("summary","",stamp+" · "+items.length+" profiles"),
+          draft("p","hint",items.map(x=>x.row.data.name).sort().join(", ")),
+          button("Return these "+items.length+" to review",()=>applyChecks(items,true)));
+        undo.append(details);
+      }
+      panel.append(undo);
+    }
+  }
   function init(request) {
+    by("identity-scan").onclick=compareSaved;
     analyze=request;
     by("web-start").onclick=()=>{if(job) {job.pause=true;draw();} else start(["pending"]);};
     by("web-retry").onclick=()=>start(unresolved);
@@ -105,6 +257,16 @@ const ResearchUI=(()=>{
       const hits=Research.overlap(w);
       if (hits.length) section.append(draft("p","hint","Also in the profile · "+hits.join(" · ")+". Verify the context."));
       showSources(section,{...proposal,auto:true});
+    } else if(r.status==="ready" && r.identityCheck) {
+      section.append(draft("p","hint",r.identityCheck.method+" · "+r.identityCheck.evidence));
+      section.append(button("Return to review",async()=>{
+        const row=rows.find(t=>t.id===w.id);
+        if (!row || Number(row.updated_at)!==Number(w.updatedAt)) {
+          section.append(draft("p","hint","Profile changed. Reopen after sync."));return;
+        }
+        dialog.close();
+        await applyChecks([{row}],true);
+      }));
     } else if(r.status==="ready") section.append(draft("p","hint","Automatic match · "+r.reason));
     else if(r.status==="accepted") section.append(draft("p","hint","Team approved these web findings."));
     else section.append(draft("p","hint",r.status==="dismissed"?"Web findings dismissed.":r.status==="missing"?"No usable sources returned.":"Research incomplete."));

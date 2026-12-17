@@ -246,12 +246,14 @@
             <progress id="web-meter" aria-label="Roster research progress"></progress>
             <div class="dna-actions">
               <button type="button" id="web-start" class="mini-btn">Research missing profiles</button>
+              <button type="button" id="identity-scan" class="mini-btn">Compare saved sources</button>
               <button type="button" id="web-review" class="mini-btn ghost">Check identities</button>
               <button type="button" id="web-gaps" class="mini-btn ghost">Unresolved</button>
               <button type="button" id="web-retry" class="mini-btn ghost" hidden>Retry failures</button>
               <button type="button" id="web-refresh" class="mini-btn ghost" hidden>Refresh due</button>
             </div>
             <p id="web-status" class="hint" role="status"></p>
+            <div id="identity-results" hidden></div>
             <details><summary>How research works</summary>
               <p class="hint">One billable OpenAI web search per writer using only a public name and standard roles. Keep this tab open while running. A pause lets active searches finish. Completed profiles are shared. Check identities before using uncertain findings. Confirm credits separately. Research becomes due after 90 days. Team research is kept until you replace it.</p>
               <label class="visitor-switch"><input id="web-auto" type="checkbox"/> Automatically check due profiles on this device while signed in. Each refresh uses paid searches.</label>
@@ -597,6 +599,7 @@
     <script src="./matching.js"></script>
     <script src="./creative.js"></script>
     <script src="./research.js"></script>
+    <script src="./identity.js"></script>
     <script src="./research-ui.js"></script>
     <script src="./creative-ui.js"></script>
     <script src="./studio.js"></script>

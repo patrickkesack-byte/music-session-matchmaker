@@ -32,3 +32,15 @@
 .visitor-switch small { color:#666; font-weight:400; font-size:.77rem; }
 .dna-actions .visitor-name { min-width:8rem; flex:1; font-size:.88rem; padding:.55rem; margin:0; }
 .dna-check { padding:.8rem; margin:1rem 0; background:#fff5ea; }
+
+#identity-results { background:white; margin:.9rem 0; padding:1rem; border:1px solid var(--line); }
+.identity-section { margin:.7rem 0; font-size:.9rem; }
+.identity-section > summary { font-weight:700; padding:.35rem 0; }
+.identity-list { max-height:52vh; overflow:auto; overscroll-behavior:contain; }
+.identity-row { border-top:1px solid var(--line); padding:.7rem .25rem; display:grid; grid-template-columns:minmax(120px,28%) minmax(0,1fr); gap:.55rem; align-items:start; overflow-wrap:anywhere; }
+.identity-name { text-transform:none; letter-spacing:normal; display:flex; align-items:center; gap:.5rem; margin:0; font-size:.86rem; cursor:pointer; }
+.identity-list input { margin:0 .4rem 0 0; height:1rem; width:1rem; min-height:0; accent-color:var(--accent); flex-shrink:0; }
+.identity-evidence summary { color:#78300d; }
+.identity-bio,.identity-source { font-size:.84rem; line-height:1.5; margin:.55rem 0; }
+.identity-bio { padding:.55rem; background:#f7f7f4; }
+@media(max-width:640px){.identity-row{grid-template-columns:1fr;}#identity-results{padding:.65rem;}}
