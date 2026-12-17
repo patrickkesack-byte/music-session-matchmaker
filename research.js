@@ -13,6 +13,9 @@ const Research = ((M,C)=>{
     const a=w.researchAttempt;
     if (a && same(w.name,a.name)) return now-a.at<120000?"running":"interrupted";
     if (r?.proposal) return "review";
+    if (manual(w) && (!r || (!r.sources?.length && w.artistResearch.date>=r.date))) {
+      return now-Date.parse(w.artistResearch.date)>=90*day?"due":"manual";
+    }
     if (r?.lastError && now-Date.parse(r.lastCheck)<90*day) return r.lastError;
     if (r && ["review","dismissed","failed"].includes(r.status)) return r.status;
     const date=r?.lastCheck || r?.date || (manual(w)&&w.artistResearch.date);
@@ -33,6 +36,19 @@ const Research = ((M,C)=>{
     const reason=confirmed?(credit?"Bio also mentions "+credit:"Multiple sources and bio overlap on "+genre):
       manual(writer)?"Compare with the team’s existing research.":"Check that this is the same person before using these findings.";
     return {...base,sources:result.sources,status:confirmed?"ready":"review",reason};
+  }
+  // Give reviewers concrete cross-checks without turning a mention into a credit.
+  function overlap(writer) {
+    const currentWeb=current(writer);
+    const findings=(currentWeb?.proposal||currentWeb)?.sources||[];
+    const mentions=M.norm(findings.map(s=>s.fact).join(" "));
+    const titles=[...String(writer.bio||"").matchAll(/["“]([^"”\n]{4,80})["”]/g)].map(m=>m[1]);
+    const names=M.profile(writer).evidence.map(e=>e.person);
+    const hits=[...new Set([...titles,...names])].filter(t=>{
+      const term=M.norm(t);
+      return term.length>=5 && term!==M.norm(writer.name) && (" "+mentions+" ").includes(" "+term+" ");
+    });
+    return hits.slice(0,4);
   }
   function visitor(prompt,proposed,writers) {
     const label=String(proposed||"").trim();
@@ -114,6 +130,6 @@ const Research = ((M,C)=>{
     if(!reason) await Promise.all(Array.from({length:7},worker));
     return {done,errors,conflicts,reason};
   }
-  return {status,current,manual,assess,visitor,external,processRow,patch,run,validName};
+  return {status,current,manual,overlap,assess,visitor,external,processRow,patch,run,validName};
 })(typeof module!=="undefined"?require("./matching"):Matching,typeof module!=="undefined"?require("./creative"):Creative);
 if(typeof module!=="undefined") module.exports=Research;

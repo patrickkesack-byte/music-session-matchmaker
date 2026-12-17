@@ -103,3 +103,13 @@ test("isolated provider errors do not interrupt other writers",async()=>{
   assert.equal(calls.size,31);
   assert.equal(summary.reason,"");
 });
+test("a sourced team import fills a failed lookup without scheduling a repeat",()=>{
+  const w={...writer,artistResearch:result,webResearch:{...result,sources:[],status:"failed"}};
+  assert.equal(R.status(w,Date.parse(result.date)),"manual");
+  assert.deepEqual(C.sources(w),[source]);
+});
+test("review evidence highlights exact shared mentions without activating suggestions",()=>{
+  const w={...writer,bio:'Selected credits: Test Voice — “All Together”',webResearch:{...result,status:"review"}};
+  assert.deepEqual(R.overlap(w),["All Together","Test Voice"]);
+  assert.deepEqual(C.sources(w),[]);
+});

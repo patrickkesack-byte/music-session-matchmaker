@@ -60,7 +60,13 @@ const CreativeUI = (() => {
     }
     if (profile.rows.length) showSources(dialog,{date:writer.artistResearch?.date||writer.webResearch?.date,auto:writer.visitor||!Research.manual(writer),sources:profile.rows});
     else dialog.append(hint("No public research on file."));
-    if (!writer.visitor && profile.solo) ResearchUI.review(dialog,writer,showSources);
+    if (!writer.visitor && profile.solo) ResearchUI.review(dialog,writer,showSources,next=>showProfile(next,history));
+    if (Research.status(writer)==="review" && writerSearchInput.value==="research:review") {
+      if (!dialog.open) dialog.showModal();
+      dialog.scrollTop=0;
+      head.querySelector("button").focus();
+      return;
+    }
     const connections=Creative.connections(profile,writers,history);
     dialog.append(el("h4","","Roster connections · "+connections.length));
     if (!connections.length) dialog.append(hint("No links found in the available records. Confirm past work directly."));

@@ -94,20 +94,29 @@ const ResearchUI=(()=>{
       writerSearchInput.dispatchEvent(new Event("input"));
     };
   }
-  function review(dialog,w,showSources) {
+  function review(dialog,w,showSources,nextProfile) {
     const r=Research.current(w);
-    if(!r) return;
+    if(!r || (Research.manual(w) && !r.sources?.length)) return;
     const proposal=r.proposal || r;
     const section=draft("div","dna-check");
     const pending=proposal.status==="review" || !!r.proposal;
     if(pending) {
       section.append(draft("strong","","Check identity before using"),draft("p","hint",proposal.reason));
+      const hits=Research.overlap(w);
+      if (hits.length) section.append(draft("p","hint","Also in the profile · "+hits.join(" · ")+". Verify the context."));
       showSources(section,{...proposal,auto:true});
     } else if(r.status==="ready") section.append(draft("p","hint","Automatic match · "+r.reason));
     else if(r.status==="accepted") section.append(draft("p","hint","Team approved these web findings."));
     else section.append(draft("p","hint",r.status==="dismissed"?"Web findings dismissed.":r.status==="missing"?"No usable sources returned.":"Research incomplete."));
     const actions=draft("div","dna-actions"), message=draft("p","hint");
     const id=account;
+    const inQueue=pending && writerSearchInput.value==="research:review";
+    function next() {
+      const waiting=loadSongwriters().filter(v=>Research.status(v)==="review" && v.id!==w.id).sort((a,b)=>a.name.localeCompare(b.name));
+      const next=waiting.find(v=>v.name.localeCompare(w.name)>0)||waiting[0];
+      if(next && active(id)) nextProfile(next);
+      else dialog.close();
+    }
     async function save(accept) {
       if (!active(id)) return;
       const row=rows.find(t=>t.id===w.id);
@@ -127,12 +136,18 @@ const ResearchUI=(()=>{
         const saved=await Research.patch(supabaseClient,SHARED_OWNER_ID,row,changes);
         if(!active(id)) return;
         if(!saved) throw Error("This profile changed. Reopen it and check again.");
-        dialog.close();
+        const stillOpen=()=>dialog.open && section.isConnected && active(id);
+        if(!inQueue && stillOpen()) dialog.close();
         await pullSongwritersFromSupabase();
+        if(inQueue && stillOpen()) next();
       } catch(e) {message.textContent=e.message;}
     }
     if (pending || r.status==="dismissed") actions.append(button(Research.manual(w)?"Add new sources":"Use these findings",()=>save(true)));
     if (pending || ["accepted","ready"].includes(r.status)) actions.append(button("Dismiss findings",()=>save(false)));
+    if(inQueue) {
+      actions.append(button("Skip to next",next));
+      section.append(draft("p","hint","Decisions update the team profile and open the next writer. Skip leaves the finding pending."));
+    }
     section.append(actions,message);
     dialog.append(section);
   }
