@@ -3364,6 +3364,7 @@ const switchView = (viewKey) => {
 
 const matchesSearch = (writer, query) => {
   if (!query) return true;
+  if (query === "has:research") return Creative.sources(writer).length > 0;
   if (query === "needs:review") return Intelligence.gaps(writer).length > 0;
   if (query === "needs:bio") return !Matching.creativeText(writer);
   const haystack = [
@@ -3380,6 +3381,7 @@ const matchesSearch = (writer, query) => {
     writer.notes || "",
     ...(writer.roles || []),
     ...(writer.tags || []),
+    Creative.searchText(writer),
     ...Matching.aiItems(writer).filter(s => s.kind !== "role").map(s => s.value),
     ...(writer.creditReviews || []).filter(r=>r.type!=="Dismissed").flatMap(r=>[r.artist,r.work]),
   ]
@@ -4286,7 +4288,7 @@ const summarizeReasons = (parts, session) => {
 };
 
 const getTopCandidates = (session, songwriters, max = Number.POSITIVE_INFINITY) => {
-  if (session.plan) return Matching.rank(session, songwriters, writerMatchesSessionLocation).all.slice(0, max);
+  if (session.plan) return Intelligence.rank(session, songwriters).all.slice(0, max);
   const sessionSeeking = normalizeRoles(session.seeking || []);
   const toplinerSubfilters = normalizeToplinerSubfilters(session.toplinerSubfilters || []);
   const producerSubfilters = normalizeProducerSubfilters(session.producerSubfilters || []);
@@ -5140,7 +5142,7 @@ sessionForm.addEventListener("submit", async (event) => {
     return;
   }
   const session = {
-    id: crypto.randomUUID(), plan,
+    id: crypto.randomUUID(), plan, focus: Creative.detect(pairingPrompt, loadSongwriters()),
     title: parsed.brief || pairingPrompt, briefText: parsed.brief || pairingPrompt,
     promptText: pairingPrompt, location: parsed.location || "anywhere",
     seeking: unique(plan.slots.map(slot => slot.role)),

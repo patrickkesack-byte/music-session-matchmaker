@@ -48,6 +48,7 @@ const Intelligence = (() => {
       unknown(writer.roster) && "missing roster",!Matching.creativeText(writer) && "missing bio"].filter(Boolean);
   }
   function init() {
+    CreativeUI.init();
     byId("profile-gaps").addEventListener("click", () => {
       writerSearchInput.value = "needs:review";
       writerSearchInput.dispatchEvent(new Event("input"));
@@ -77,6 +78,7 @@ const Intelligence = (() => {
   function setUser(id) {
     if (id === userId) return;
     userId = id;
+    CreativeUI.clear();
     shared=[];
     enrichment?.stop();
     byId("ai-coverage").hidden = true;
@@ -179,6 +181,7 @@ const Intelligence = (() => {
 
   function attachProfile(item, writer) {
     const details = item.querySelector(".profile-insights");
+    details.before(CreativeUI.dna(writer,history));
     const missing=gaps(writer);
     if (missing.length) details.before(node("p","gap-note","Review · "+missing.join(" · ")));
     const stored = Matching.isCurrent(writer);
@@ -387,9 +390,9 @@ const Intelligence = (() => {
         try {
           if (action==="share") {
             if (!session) throw new Error("Open a new search first.");
-            const {id,plan,location,schedule,publishedOnly,includePublished,createdAt}=session;
+            const {id,plan,location,schedule,publishedOnly,includePublished,createdAt,focus,direction,useResearch}=session;
             const title=record.names.join(" + ");
-            next.session={id,plan,location,schedule,publishedOnly,includePublished,createdAt,title,promptText:title};
+            next.session={id,plan,location,schedule,publishedOnly,includePublished,createdAt,focus,direction,useResearch,title,promptText:title};
             await writeShared(record,next);
           } else if (record.version) {
             await writeShared(record,action==="private"?null:next);
@@ -414,6 +417,31 @@ const Intelligence = (() => {
     });
   }
 
+  const voteKey=()=>"sessionSync.feedback."+userId;
+  function votes() {
+    if (!userId) return [];
+    try {
+      const items=JSON.parse(localStorage.getItem(voteKey())||"[]");
+      return Array.isArray(items) ? items.filter(v=>v && Object.hasOwn(Creative.marks,v.value)) : [];
+    } catch { return []; }
+  }
+  function rank(session,writers) {
+    return Creative.rank(session,writers,writerMatchesSessionLocation,votes(),history());
+  }
+  function feedback(key,value,label) {
+    if (!userId || !state) return;
+    const items=votes().filter(v=>v.key!==key);
+    if (value) items.unshift({key,value,label});
+    try { localStorage.setItem(voteKey(),JSON.stringify(items)); }
+    catch { sessionStatus.textContent="Feedback could not be saved on this device."; drawCandidates(); return; }
+    const {session}=state;
+    reportPanel.classList.add("hidden");
+    // Preserve swaps and saved lineups. Recompute the candidate lists immediately.
+    render(session,loadSongwriters());
+    sessionStatus.textContent=(value?"Feedback saved for similar searches on this device.":"Feedback removed.")+
+      (state.rooms.length?" Use Another room to refresh the lineup.":"");
+  }
+
   function revise(current, draft, change) {
     if (state!==current) throw new Error("The search changed. Please try again.");
     const sessions=loadSessions();
@@ -421,7 +449,7 @@ const Intelligence = (() => {
       requiredTags:[...new Set(draft.plan.slots.flatMap(s=>[...s.required.flat(),...s.preferred]))]} :
       sessions.find(s=>s.id===current.session.priorId);
     if (!next) {sessionStatus.textContent="Earlier search unavailable.";return;}
-    const {lists}=Matching.rank(next,loadSongwriters(),writerMatchesSessionLocation);
+    const {lists}=rank(next,loadSongwriters());
     if (next.plan.slots.some((s,i)=>s.pin && !lists[i].some(e=>e.writer.id===s.pin))) {
       throw new Error("A pinned writer would be excluded. Unpin them or adjust the filters.");
     }
@@ -441,7 +469,7 @@ const Intelligence = (() => {
 
   function render(session, writers, record) {
     const previous = state?.session.id === session.id ? state : null;
-    const {lists,all} = Matching.rank(session, writers, writerMatchesSessionLocation);
+    const {lists,all,focus} = rank(session,writers);
     const rooms = [];
     const plan = session.plan;
     const memory=Matching.memory(history());
@@ -464,7 +492,7 @@ const Intelligence = (() => {
       }
     }
     rooms.sort((a,b)=>a.mode-b.mode);
-    state = {session, lists, all, rooms, notice, history:previous?.history || [],
+    state = {session, lists, all, rooms, focus, notice, history:previous?.history || [],
       active:Math.max(0,rooms.findIndex(r => r.mode === (record?.mode ?? previous?.rooms[previous.active]?.mode))),
       slot:previous?.slot ?? Math.max(0,lists.findIndex(l => l.length)), availability:previous?.availability || new Map()};
     if (!previous) visiblePairingResultsCount = PAIRING_RESULTS_PAGE_SIZE;
@@ -500,6 +528,7 @@ const Intelligence = (() => {
     });
     board.append(details);
     const current=state;
+    CreativeUI.board(board,current,(draft,change)=>revise(current,draft,change),history,votes(),key=>feedback(key));
     Workshop.briefTools(board,current,(draft,change)=>revise(current,draft,change),analyze);
     if (notice) board.append(node("p","hint",notice));
     if (lists.length === 1) return;
@@ -530,6 +559,7 @@ const Intelligence = (() => {
         node("p","room-reasons",entry.reasons.split(" · ").slice(1).join(" · ") || "Matches the requested role."));
       const status = node("p","room-availability",availabilityText(writer));
       Workshop.proofs(card,entry);
+      CreativeUI.candidate(card,entry,history);
       const options = Matching.swaps(room,i,lists,session.plan,rooms.filter(r => r !== room));
       const swap = node("select","swap-writer");
       swap.setAttribute("aria-label","Swap " + writer.name);
@@ -663,6 +693,8 @@ const Intelligence = (() => {
       const item=card.querySelector(".candidate-item");
       item.querySelector(".candidate-top").append(pinButton(entry,slot));
       Workshop.proofs(item,entry);
+      CreativeUI.candidate(item,entry,history,(e,value)=>feedback(e.feedbackKey,value,
+        [e.writer.name,session.focus?.label,e.role,Creative.directions[session.direction]?.label||"Brief", session.plan.slots[slot].preferred.join(", ")].filter(Boolean).join(" · ")));
       if (lists.length===1 && entry.writer.published && entry.writer.calendarId) item.append(Workshop.schedulePanel([entry],session,"Find openings"));
       section.append(card);
     });
@@ -684,5 +716,5 @@ const Intelligence = (() => {
     ].filter(Boolean).join("\n\n");
   }
 
-  return { init, setUser, analyze, attachProfile, setReviewList, updateReportLabel, render, report, syncProfiles,gaps };
+  return { init, rank, setUser, analyze, attachProfile, setReviewList, updateReportLabel, render, report, syncProfiles,gaps };
 })();

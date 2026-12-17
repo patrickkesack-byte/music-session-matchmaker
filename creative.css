@@ -1,0 +1,24 @@
+#artist-dna {
+  width:min(680px,94vw); max-height:86dvh; overflow:auto; border:1px solid var(--line);
+  color:var(--ink,#111); padding:clamp(1rem,4vw,2rem); overflow-wrap:anywhere;
+}
+#artist-dna::backdrop { background:rgb(10 10 10 / 46%); }
+#artist-dna h3 { font-size:1.6rem; margin:0; }
+#artist-dna h4,#dna-preview h4 { margin:1.35rem 0 .45rem; }
+#artist-dna p,.dna-source-row { font-size:.9rem; line-height:1.5; margin:.4rem 0; }
+.dna-row,.dna-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin:.6rem 0; }
+.dna-row { justify-content:space-between; }
+.dna-actions button,.dna-row button,.dna-source-row button { margin:0; width:auto; }
+.dna-actions button[aria-pressed=true] { color:white; background:#111; border-color:#111; opacity:1; }
+.dna-board { padding:.75rem 1rem; background:#fafaf7; border-left:3px solid var(--accent,#ff5200); margin:.9rem 0; }
+.dna-board .hint:empty { display:none; }
+.dna-actions .dna-vote,.dna-picker select { max-width:100%; width:auto; min-height:2rem; margin:0; font-size:.8rem; padding:.4rem; background:#fff; }
+.dna-picker { font-size:.85rem; margin:.4rem 0; }
+.dna-picker select { margin-top:.55rem; }
+.dna-source { color:#913400; text-decoration:underline; overflow-wrap:anywhere; }
+.dna-source-row { padding:.6rem 0; border-top:1px solid var(--line); }
+.dna-import[open] { flex-basis:100%; width:100%; min-width:0; overflow-wrap:anywhere; }
+.dna-import textarea,.dna-import input { width:100%; margin:.45rem 0; font-size:.84rem; }
+.dna-toggle { display:inline-flex; gap:.35rem; align-items:center; cursor:pointer; font-size:.79rem; text-transform:none; letter-spacing:0; margin:0 0 0 auto; }
+.dna-toggle input { width:auto; min-height:0; accent-color:var(--accent); margin:0; }
+@media(max-width:620px) { .dna-toggle { flex-basis:100%; margin:.45rem 0; } .dna-board { padding:.45rem .65rem; } }

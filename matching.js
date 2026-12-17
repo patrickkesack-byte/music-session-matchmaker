@@ -331,14 +331,16 @@ const Matching = (() => {
     const strip = text => text.replace(/\b(?:dance pop|electro pop|indie dance|pop house|rhythm and blues)\b/g,
       t => t === "rhythm and blues" ? "rnb" : " ");
     const context = strip(p.context);
+    const research = (p.research || []).map(strip);
     const tags = p.tags.map(strip);
     const inferred = aiItems(p.writer).filter(i => i.kind === "genre").map(i => strip(norm(i.value)));
     const hits = [];
     for (const [label,...terms] of otherGenres) {
       const matches = text => terms.some(term => has(text,term));
       // The older importer also creates a separate pop tag for dance-pop alone.
-      if (label === "pop" && !matches(context) && (p.tags.includes("dance pop") || has(p.context,"dance pop"))) continue;
+      if (label === "pop" && !matches(context) && !research.some(matches) && (p.tags.includes("dance pop") || has(p.context,"dance pop"))) continue;
       if (matches(context)) hits.push({label,source:"bio",weight:1});
+      else if (research.some(matches)) hits.push({label,source:"research",weight:0.9});
       else if (tags.some(matches)) hits.push({label,source:"tag",weight:0.8});
       else if (inferred.some(matches)) hits.push({label,source:"AI suggestion",weight:0.4});
     }
@@ -360,6 +362,7 @@ const Matching = (() => {
     const key=norm(term);
     const direct=skill(p,term);
     if (direct) return {weight:direct==="tag"?1:0.9,reason:term+" ("+direct+")"};
+    if (p.research?.some(tag=>has(tag,key))) return {weight:0.85,reason:term+" (research)"};
     if (p.inferred.some(tag=>has(tag,key))) return {weight:0.5,reason:term+" (AI suggestion)"};
     const family=sounds.find(f=>f.includes(key));
     const nearby=family?.find(t=>skill(p,t));
@@ -436,14 +439,19 @@ const Matching = (() => {
       possible && !earned && !s.preferBeyondDance ? "No preference evidence" : ""].filter(Boolean).join(" · ") };
   }
 
-  function rank(session, writers, locationMatches) {
+  function rank(session, writers, locationMatches, options = {}) {
     const {slots, rosters, excludedRosters} = session.plan;
-    const pool = writers.filter(w => (!session.publishedOnly || w.published) && locationMatches(w, session.location))
+    const pool = writers.filter(w => (!options.artistId || w.id !== options.artistId) && (!session.publishedOnly || w.published) && locationMatches(w, session.location))
       .map(profile).filter(p => {
+        p.research = options.traits?.(p.writer) || [];
         const matches = roster => has(p.roster, norm(roster));
         return (!rosters.length || rosters.some(matches)) && !excludedRosters.some(matches);
       });
-    const lists = slots.map(s => pool.map(p => rate(p, s)).filter(Boolean)
+    const lists = slots.map(s => pool.map(p => {
+      const entry = rate(p, s);
+      if (entry) options.adjust?.(entry, s);
+      return entry;
+    }).filter(Boolean)
       .sort((a,b) => Number(b.pinned)-Number(a.pinned) || b.score - a.score || (session.includePublished && Number(b.writer.published) - Number(a.writer.published)) ||
         a.writer.name.localeCompare(b.writer.name)));
     const all = [...new Map(lists.flat().sort((a,b) => a.score - b.score).map(e => [e.writer.id, e])).values()]
@@ -579,6 +587,6 @@ const Matching = (() => {
     return pairs;
   }
 
-  return { roles, labels, norm, plan, ground, profile, refine, memory, creativeText, sourceKey, isCurrent, aiItems, suggestions, slotLabel, rank, valid, ids, signature, describe, propose, swaps };
+  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, creativeText, sourceKey, isCurrent, aiItems, suggestions, slotLabel, rank, valid, ids, signature, describe, propose, swaps };
 })();
 if (typeof module !== "undefined") module.exports = Matching;

@@ -127,7 +127,7 @@ const Workshop = (() => {
     const counts=()=>{
       try {
         const changed=proposed();
-        const {lists}=Matching.rank(changed,loadSongwriters(),writerMatchesSessionLocation);
+        const {lists}=Intelligence.rank(changed,loadSongwriters());
         preview.textContent=lists.map((l,i)=>changed.plan.slots[i].role+" · "+l.length+" eligible").join("  /  ");
       } catch(e) {preview.textContent=e.message;}
     };

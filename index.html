@@ -17,6 +17,7 @@
     />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./workshop.css" />
+    <link rel="stylesheet" href="./creative.css" />
   </head>
   <body>
     <div class="bg-shape shape-a"></div>
@@ -56,6 +57,7 @@
       </div>
     </div>
 
+    <dialog id="artist-dna" aria-label="Artist DNA"></dialog>
     <main class="app-shell">
       <nav class="top-nav">
         <button class="view-btn active" data-view="pairing">Pairing</button>
@@ -243,6 +245,17 @@
             <button type="button" class="mini-btn ghost" id="ai-toggle">Pause on this device</button>
             <button type="button" class="mini-btn ghost hidden" id="ai-missing">Show missing bios</button>
             <button type="button" class="mini-btn ghost" id="profile-gaps">Review profile gaps</button>
+            <button type="button" class="mini-btn ghost" id="dna-filter">Show researched writers</button>
+            <details class="brief-details dna-import">
+              <summary>Import artist research</summary>
+              <p class="hint">Preview a shared research update. Use a review date (YYYY-MM-DD) on line one and one source per line below it. Separate fields with | and list multiple traits or connections with commas. Leave optional fields blank.</p>
+              <p class="hint">Writer | Project or alias | Musical traits | Connections | Public finding | HTTPS link</p>
+              <input type="file" accept=".txt,text/plain" id="dna-file" aria-label="Research file" />
+              <textarea id="dna-data" rows="4" aria-label="Artist research data" placeholder="Paste research here"></textarea>
+              <button type="button" class="mini-btn ghost" id="dna-check">Preview research</button>
+              <p class="hint" id="dna-status" role="status"></p>
+              <div id="dna-preview"></div>
+            </details>
             <details class="brief-details">
               <summary>How AI profiles work</summary>
               <p class="hint">While signed in, this app sends new and changed bios and labeled credits to OpenAI. Suggestions help with search and creative preferences. They never count as required skills, roles or credits. Open a writer’s credits to review or remove them. Pausing lets current requests finish.</p>
@@ -564,6 +577,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://unpkg.com/ical.js/dist/ical.min.js"></script>
     <script src="./matching.js"></script>
+    <script src="./creative.js"></script>
+    <script src="./creative-ui.js"></script>
     <script src="./studio.js"></script>
     <script src="./workshop.js"></script>
     <script src="./enrichment.js"></script>
