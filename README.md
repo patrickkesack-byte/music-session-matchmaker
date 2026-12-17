@@ -4,7 +4,7 @@ SESSIONS helps a publishing team find collaborators, build writing rooms, and re
 
 ## Pairing
 
-Describe the people, sound, location and dates in one brief. The authenticated AI endpoint extracts up to six individual slots. Open **How the brief was read** to check the interpretation. Search again to correct it.
+Describe the people, sound, location and dates in one brief. The authenticated AI endpoint extracts up to six individual slots. Open **How the brief was read** to check the interpretation. Use **Edit filters** to change role criteria, dates or location locally. **Refine** sends just the follow-up and role names to the existing authenticated AI endpoint.
 
 - “Non-dance vocalists in LA in January” ranks singers and topliners with other genre evidence higher. Dance experience is welcome. The reason lists the relevant genres and sources. Use “no dance credits” for the stricter dance profile filter. A bare month like “in January” uses a date range.
 - “House or techno producer and a soulful topliner in LA, include one of our writers” returns independent role lists and rooms that meet the published minimum.
@@ -12,6 +12,15 @@ Describe the people, sound, location and dates in one brief. The authenticated A
 - A room uses distinct writers. Best fit favors creative matches and listed links, Wildcard emphasizes complementary strengths across rosters, and Discovery favors eligible people outside the other rooms. These are suggestions based on roster data. Actual chemistry and availability need confirmation.
 - Swap an eligible writer, request another lineup, or save a room in this account’s current browser. Room reports reflect the current lineup. Checkboxes in the role lists build a separate shortlist report.
 - Calendar checks are on demand for published writers with linked calendars. Unlinked calendars require direct confirmation. Individual dates do not guarantee a common time.
+
+## V3 workflow
+
+- Try “more alt-R&B, less pop, keep Benni”. A follow-up adjusts the active role. Pin by name only when the match is unambiguous. A pin cannot override eligibility or room constraints. Use **Undo change** to step back. Open **Edit filters** for exact credits, soft preferences, hard exclusions, date windows or location. Candidate counts preview each role independently.
+- Artist and track references use text descriptors suggested by the model, related musical terms, profile text and reviewed or inferred tags. The app does not analyze audio. Explicit credit searches only use recorded evidence. A request for someone new to an artist reduces the priority of documented prior collaborators. Unlisted work remains unknown.
+- In Songwriters, use **Review profile gaps** to find missing roles, locations, rosters, bios or conflicting base cities. Under **Credits & AI suggestions**, open **Review credits** to confirm, dismiss or reset an artist relationship. Detection is rule-based and fallible. An artist-level review takes precedence over automatic extraction until reset. It does not edit the bio or trigger enrichment.
+- **Save room** captures the actual lineup. Under **Saved rooms & outcomes**, choose the latest milestone and whether to pair again. Held sessions, demos, holds, cuts and releases give eligible past pairings a capped bonus for Best fit in future searches. Selecting No suppresses the bonus. Scheduling cancellations do not count against creative fit. Discovery favors new combinations. This uses an explicit scoring rule, with no model training.
+- Saves stay on this browser under the signed-in account until **Share with team**. Shared data includes lineup, filters, location, dates and outcomes. The original free-text brief, contact fields and calendar URLs are excluded. Team rooms live in the first writer's teamRooms array in Supabase, with version checks. Deleting that profile removes the associated team history. Use **Move to private** to keep a device copy before deleting. Changes to the shared lineup metadata require current roster sync.
+- Open **Find shared availability** for a room. Choose time zone, duration and any one linked studio, a specific studio, or writers only. Up to three nonoverlapping suggestions are shown for the first 31 calendar days starting at the first eligible date. The default search window is 11 am to 11 pm in the chosen zone. Every participant needs a readable linked published calendar. Unconfirmed availability is labeled. The app never books or messages people from these controls.
 
 ## Profile review
 

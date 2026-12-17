@@ -40,7 +40,18 @@ const Intelligence = (() => {
   const slotIds = room => Matching.ids(room.members);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+  function gaps(writer) {
+    const unknown=t=>/^(?:unknown|tbd|n\/a|unspecified)?$/i.test(String(t||"").trim());
+    const base=String(writer.bio||"").match(/\b(LA|Los Angeles|London|Miami|New York|Nashville|Berlin)[– -]based\b/i)?.[1];
+    return [!writer.roles?.length && "missing role",unknown(writer.location) && "missing location",
+      base && !writerMatchesSessionLocation({...writer,tags:[]},base) && "bio mentions "+base,
+      unknown(writer.roster) && "missing roster",!Matching.creativeText(writer) && "missing bio"].filter(Boolean);
+  }
   function init() {
+    byId("profile-gaps").addEventListener("click", () => {
+      writerSearchInput.value = "needs:review";
+      writerSearchInput.dispatchEvent(new Event("input"));
+    });
     byId("ai-missing").addEventListener("click", () => {
       writerSearchInput.value = "needs:bio";
       writerSearchInput.dispatchEvent(new Event("input"));
@@ -66,6 +77,7 @@ const Intelligence = (() => {
   function setUser(id) {
     if (id === userId) return;
     userId = id;
+    shared=[];
     enrichment?.stop();
     byId("ai-coverage").hidden = true;
     enrichment = id && Enrichment.create({
@@ -167,6 +179,8 @@ const Intelligence = (() => {
 
   function attachProfile(item, writer) {
     const details = item.querySelector(".profile-insights");
+    const missing=gaps(writer);
+    if (missing.length) details.before(node("p","gap-note","Review · "+missing.join(" · ")));
     const stored = Matching.isCurrent(writer);
     const tags = Matching.aiItems(writer);
     if (tags.length) details.querySelector("summary").textContent = "Credits & AI suggestions · " + tags.map(s => s.value).join(" · ");
@@ -175,13 +189,12 @@ const Intelligence = (() => {
       details.dataset.ready = "true";
       const panel = details.querySelector(".profile-review");
       const p = Matching.profile(writer);
-      const examples = p.evidence.filter(e => e.kind === "Credit");
+      const examples = [...new Set(p.evidence.filter(e => e.kind === "Credit").map(e=>e.text))];
       if (examples.length) {
         const works = node("ul", "profile-credits");
-        examples.forEach(e => works.append(node("li", "", e.text)));
+        examples.forEach(e => works.append(node("li", "", e)));
         panel.append(works);
       }
-      if (p.people.length) panel.append(node("p", "hint", "Collaborators · " + p.people.join(", ")));
       const source = Matching.creativeText(writer);
       const preview = node("details", "profile-preview");
       preview.append(node("summary", "", "Preview text sent to OpenAI"), node("p", "", source));
@@ -207,6 +220,12 @@ const Intelligence = (() => {
       panel.append(preview);
       if (!stored) panel.append(suggest);
       panel.append(status, results);
+      Workshop.creditEditor(panel,writer,p,async reviews=>{
+        await applyUpdates(writer,source,[],[],reviews);
+        songwriterStatus.textContent="Saved credit review for "+writer.name+".";
+        renderSongwriters();
+        renderLatestSessionResult();
+      });
       function review(items, shared = false) {
         results.replaceChildren();
         const suggestions = Matching.suggestions(writer, items);
@@ -271,7 +290,7 @@ const Intelligence = (() => {
     if (!stored && cache.has(writer.id)) details.open = true;
   }
 
-  async function applyUpdates(writer, source, updates, removed) {
+  async function applyUpdates(writer, source, updates, removed, reviews) {
     if (!canUseSupabase() || inlineEditingWriterId || supabasePushTimeout || supabaseWriting) throw new Error("Finish editing and let the roster sync first.");
     const current = loadSongwriters().find(w => w.id === writer.id);
     if (!current || current.updatedAt !== writer.updatedAt || Matching.creativeText(current) !== source) throw new Error("Profile changed. Reopen it for a fresh review.");
@@ -279,6 +298,7 @@ const Intelligence = (() => {
       tags:normalizeTagsArray([...current.tags, ...updates.filter(s => s.kind !== "role").map(s => s.value)]),
       updatedAt:Math.max(Date.now(), current.updatedAt + 1) };
     if (removed.length) next.aiProfile = {...current.aiProfile, items:current.aiProfile.items.filter(s => !removed.includes(s.value))};
+    if (reviews) next.creditReviews=reviews;
     // Approvals update just this row, only when the reviewed version still exists.
     const {data,error} = await supabaseClient.from("songwriters").update({data:next, updated_at:next.updatedAt})
       .eq("owner_id", SHARED_OWNER_ID).eq("id",writer.id).eq("updated_at",current.updatedAt).select("id");
@@ -287,35 +307,132 @@ const Intelligence = (() => {
     saveSongwriters(loadSongwriters().map(w => w.id === next.id ? next : w), {skipRemote:true,skipSupabase:true});
   }
 
+  // A shared lineup lives on the first writer's row. This uses the same team
+  // access policy as the roster, without creating synthetic writers.
+  let shared = [];
+  function history() {
+    return [...shared,...saved().filter(r=>!shared.some(other=>other.id===r.id))];
+  }
+  function syncProfiles(rows) {
+    const next=rows.flatMap(row=>(row.data.teamRooms||[]).filter(r=>r.ids?.[0]===row.id && r.session?.plan?.slots));
+    if (!same(shared,next)) {
+      shared=next;
+      renderSaved();
+    }
+    enrichment?.update(rows);
+  }
+  async function writeShared(record,next) {
+    const anchor=record.ids[0], owner=userId;
+    if (!canUseSupabase() || supabaseWriting || supabasePushTimeout || inlineEditingWriterId) throw new Error("Finish editing and wait for sync first.");
+    const {data:row,error}=await supabaseClient.from("songwriters").select("id,data,updated_at")
+      .eq("owner_id",SHARED_OWNER_ID).eq("id",anchor).single();
+    if (error || !row || owner!==userId) throw new Error("Could not load the first writer. Check roster sync.");
+    const previous=row.data.teamRooms||[];
+    const old=previous.find(r=>r.id===record.id);
+    if (old?.version!==record.version) throw new Error("Room changed. Wait for the latest team update.");
+    const teamRooms=previous.filter(r=>r.id!==record.id);
+    if (next) teamRooms.unshift({...next,version:crypto.randomUUID()});
+    const version=Number(row.updated_at);
+    const stamp=Math.max(Date.now(),version+1);
+    const result=await supabaseClient.from("songwriters").update({data:{...row.data,teamRooms},updated_at:stamp})
+      .eq("owner_id",SHARED_OWNER_ID).eq("id",anchor).eq("updated_at",row.updated_at).select("id");
+    if (owner!==userId) return;
+    if (result.error || !result.data?.length) throw new Error("Room could not sync. Reopen it and try again.");
+    shared=[...shared.filter(r=>r.ids[0]!==anchor),...teamRooms];
+    const writers=loadSongwriters();
+    const w=writers.find(w=>w.id===anchor);
+    if (w && w.updatedAt===version) {
+      w.teamRooms=teamRooms;
+      w.updatedAt=stamp;
+      saveSongwriters(writers,{skipRemote:true,skipSupabase:true});
+    }
+  }
+
   function renderSaved() {
     const list = byId("saved-rooms-list");
-    const rooms = userId ? saved() : [];
+    const rooms = userId ? history() : [];
     byId("saved-rooms").classList.toggle("hidden", !rooms.length);
     list.replaceChildren();
+    if (!rooms.length) return;
+    list.append(node("p","hint","Private rooms stay on this device. Share a lineup, filters, dates and outcomes with the roster team. Shared rooms are stored with the first writer and are lost if that profile is deleted."));
     rooms.forEach(record => {
       const row = node("div", "saved-room");
-      row.append(button(record.names.join(" + "), () => {
-        const session = loadSessions().find(s => s.id === record.sessionId);
+      const session=record.session||loadSessions().find(s=>s.id===record.sessionId);
+      const status=node("span","hint",record.version?"Team":"Private");
+      const open=button(record.names.join(" + "), () => {
         if (!session) {
           sessionStatus.textContent = "The original search is no longer on this device.";
           return;
         }
+        const sessions=loadSessions();
+        if (!sessions.some(s=>s.id===session.id)) saveSessions([session,...sessions]);
         state = null;
         latestRenderedSessionId = session.id;
         showLatestPairingResults = true;
-        pairingPromptInput.value = session.promptText;
+        pairingPromptInput.value = session.promptText || session.title;
         sessionStatus.textContent = "";
         selectedPairingWriterIds.clear();
         reportPanel.classList.add("hidden");
         byId("saved-rooms").open = false;
         render(session,loadSongwriters(),record);
-      }),button("Remove", () => {
-        localStorage.setItem(key(),JSON.stringify(saved().filter(r => r.id !== record.id)));
-        renderSaved();
-        if (state) drawBoard();
-      }));
+      });
+      row.append(open,status);
+      const outcome=Workshop.field(row,"Outcome",record.outcome||"Saved","",["Saved","Invited","Accepted","Held","Demo","Hold","Cut","Released","Cancelled"]);
+      const again=Workshop.field(row,"Pair again?",record.again||"Undecided","",["Undecided","Yes","No"]);
+      const update=async action=>{
+        const local=saved().filter(r=>r.id!==record.id);
+        const next={...record,outcome:outcome.value,again:again.value};
+        row.querySelectorAll("button,select").forEach(c=>c.disabled=true);
+        const account=userId;
+        try {
+          if (action==="share") {
+            if (!session) throw new Error("Open a new search first.");
+            const {id,plan,location,schedule,publishedOnly,includePublished,createdAt}=session;
+            const title=record.names.join(" + ");
+            next.session={id,plan,location,schedule,publishedOnly,includePublished,createdAt,title,promptText:title};
+            await writeShared(record,next);
+          } else if (record.version) {
+            await writeShared(record,action==="private"?null:next);
+          }
+          if (userId!==account) return;
+          if (action==="private" || (!record.version && action==="save")) {
+            delete next.version;
+            local.unshift(next);
+          }
+          localStorage.setItem(key(),JSON.stringify(local));
+          renderSaved();
+          if (state) drawBoard();
+        } catch(error) {
+          status.textContent=error.message;
+          row.querySelectorAll("button,select").forEach(c=>c.disabled=false);
+        }
+      };
+      row.append(button("Save outcome",()=>update("save")),
+        button(record.version?"Move to private":"Share with team",()=>update(record.version?"private":"share")));
+      if (!record.version) row.append(button("Remove",()=>update("remove")));
       list.append(row);
     });
+  }
+
+  function revise(current, draft, change) {
+    if (state!==current) throw new Error("The search changed. Please try again.");
+    const sessions=loadSessions();
+    const next=draft ? {...draft,id:crypto.randomUUID(),createdAt:Date.now(),priorId:current.session.id,revision:change,
+      requiredTags:[...new Set(draft.plan.slots.flatMap(s=>[...s.required.flat(),...s.preferred]))]} :
+      sessions.find(s=>s.id===current.session.priorId);
+    if (!next) {sessionStatus.textContent="Earlier search unavailable.";return;}
+    const {lists}=Matching.rank(next,loadSongwriters(),writerMatchesSessionLocation);
+    if (next.plan.slots.some((s,i)=>s.pin && !lists[i].some(e=>e.writer.id===s.pin))) {
+      throw new Error("A pinned writer would be excluded. Unpin them or adjust the filters.");
+    }
+    if (next.plan.slots.length>1 && next.plan.slots.some(s=>s.pin) && !Matching.propose(lists,next.plan,0)) {
+      throw new Error("Those pins cannot form an eligible room. Adjust the filters or unpin someone.");
+    }
+    if (draft) saveSessions([next,...sessions]);
+    latestRenderedSessionId=next.id;
+    reportPanel.classList.add("hidden");
+    sessionStatus.textContent="";
+    render(next,loadSongwriters());
   }
 
   function resolve(ids, lists) {
@@ -327,9 +444,12 @@ const Intelligence = (() => {
     const {lists,all} = Matching.rank(session, writers, writerMatchesSessionLocation);
     const rooms = [];
     const plan = session.plan;
+    const memory=Matching.memory(history());
     let notice = "";
     if (lists.length > 1) {
-      for (let mode = 0; mode < Matching.labels.length; mode++) {
+      const modes=Matching.labels.map((_,i)=>i);
+      if (record) modes.sort((a,b)=>Number(b===record.mode)-Number(a===record.mode));
+      for (const mode of modes) {
         const prior = previous?.rooms.find(room => room.mode === mode);
         const ids = record?.mode === mode ? record.ids : prior && slotIds(prior);
         const members = ids && resolve(ids, lists);
@@ -338,11 +458,12 @@ const Intelligence = (() => {
           rooms.push({mode,members});
         } else {
           if (record?.mode === mode) notice = "Saved writers no longer meet this brief. Showing current suggestions.";
-          const room = Matching.propose(lists,plan,mode,rooms);
+          const room = Matching.propose(lists,plan,mode,rooms,[],memory);
           if (room) rooms.push(room);
         }
       }
     }
+    rooms.sort((a,b)=>a.mode-b.mode);
     state = {session, lists, all, rooms, notice, history:previous?.history || [],
       active:Math.max(0,rooms.findIndex(r => r.mode === (record?.mode ?? previous?.rooms[previous.active]?.mode))),
       slot:previous?.slot ?? Math.max(0,lists.findIndex(l => l.length)), availability:previous?.availability || new Map()};
@@ -374,9 +495,12 @@ const Intelligence = (() => {
     details.append(node("summary","","How the brief was read"));
     session.plan.slots.forEach(s => {
       details.append(node("p","", [Matching.slotLabel(s), s.preferred.length && "Prefer " + s.preferred.join(", "),
-        s.references.length && "References — " + s.references.join(", ")].filter(Boolean).join(" · ")));
+        s.references.length && "References — " + s.references.join(", "),
+        s.sound?.length && "Suggested traits — "+s.sound.join(", ")].filter(Boolean).join(" · ")));
     });
     board.append(details);
+    const current=state;
+    Workshop.briefTools(board,current,(draft,change)=>revise(current,draft,change),analyze);
     if (notice) board.append(node("p","hint",notice));
     if (lists.length === 1) return;
     if (!rooms.length) {
@@ -405,6 +529,7 @@ const Intelligence = (() => {
       card.append(title, node("h4","",writer.name), node("p","hint",[formatLocationLabel(writer.location), writer.roster].filter(Boolean).join(" · ")),
         node("p","room-reasons",entry.reasons.split(" · ").slice(1).join(" · ") || "Matches the requested role."));
       const status = node("p","room-availability",availabilityText(writer));
+      Workshop.proofs(card,entry);
       const options = Matching.swaps(room,i,lists,session.plan,rooms.filter(r => r !== room));
       const swap = node("select","swap-writer");
       swap.setAttribute("aria-label","Swap " + writer.name);
@@ -418,7 +543,7 @@ const Intelligence = (() => {
         reportPanel.classList.add("hidden");
         drawBoard();
       });
-      card.append(status,swap);
+      card.append(status,swap,pinButton(entry,i));
       cards.append(card);
     });
     const explanation = node("div","room-explanation");
@@ -426,19 +551,23 @@ const Intelligence = (() => {
     const strategies = ["Prioritizes creative fit and documented connections.", "Favors different rosters and complementary strengths.",
       "Favors eligible writers outside the other suggestions."];
     explanation.append(node("small","",strategies[room.mode]));
+    const outcomes=history().filter(r=>["Held","Demo","Hold","Cut","Released"].includes(r.outcome) &&
+      r.ids.filter(id=>slotIds(room).includes(id)).length>=2);
+    if (outcomes.length) explanation.append(node("p","", "Past sessions · "+outcomes.slice(0,3).map(r=>r.names.join(" + ")+" ("+r.outcome+")").join(" · ")));
     const actions = node("div","room-actions");
-    const exists = saved().some(r => r.sessionId === session.id && same(r.ids,slotIds(room)));
+    const exists = history().some(r => r.sessionId === session.id && same(r.ids,slotIds(room)));
     const save = button(exists ? "Saved" : "Save room", () => {
-      const record = {id:crypto.randomUUID(),sessionId:session.id,mode:room.mode,ids:slotIds(room),names:room.members.map(e=>e.writer.name)};
+      const record = {id:crypto.randomUUID(),sessionId:session.id,session,mode:room.mode,ids:slotIds(room),names:room.members.map(e=>e.writer.name)};
       localStorage.setItem(key(),JSON.stringify([record,...saved()]));
       renderSaved();
+      byId("saved-rooms").open=true;
       drawBoard();
     },"mini-btn");
     save.disabled = exists;
     const alternative = button("Another room", () => {
       const other = rooms.filter(r => r !== room);
       state.history.push(Matching.signature(room.members));
-      const next = Matching.propose(lists,session.plan,room.mode,other,state.history);
+      const next = Matching.propose(lists,session.plan,room.mode,other,state.history,Matching.memory(history()));
       if (!next) {
         state.history = [];
         state.notice = "No more unique rooms for these filters. Select again to cycle through earlier options.";
@@ -449,12 +578,25 @@ const Intelligence = (() => {
       }
       drawBoard();
     });
-    actions.append(save, alternative, button("Check availability", () => checkAvailability(room.members)),
+    actions.append(save, alternative,
       button("Room report", () => {
         showPairingReport(report(session,room.members,true));
         reportPanel.scrollIntoView({block:"nearest"});
       }));
-    board.append(tabs, cards, explanation, actions);
+    board.append(tabs, cards, explanation, actions,Workshop.schedulePanel(room.members,session,"Find shared availability"));
+  }
+
+  function pinButton(entry,i) {
+    const current=state;
+    const btn=button(entry.pinned?"Unpin":"Pin",()=>{
+      const plan=Matching.plan(current.session.plan);
+      plan.slots[i].pin=entry.pinned?"":entry.writer.id;
+      try {revise(current,{...current.session,plan},(entry.pinned?"Unpinned ":"Pinned ")+entry.writer.name);}
+      catch (e) {sessionStatus.textContent=e.message;}
+    },"ghost mini-btn pin-writer");
+    btn.setAttribute("aria-pressed",String(entry.pinned));
+    btn.setAttribute("aria-label",btn.textContent+" "+entry.writer.name);
+    return btn;
   }
 
   function availabilityText(writer) {
@@ -502,6 +644,7 @@ const Intelligence = (() => {
       const tab = button(label, () => {
         state.slot = i;
         visiblePairingResultsCount = PAIRING_RESULTS_PAGE_SIZE;
+        drawBoard();
         drawCandidates();
       },"ghost candidate-filter-btn" + (slot === i ? " active" : ""));
       tab.setAttribute("aria-pressed",String(slot === i));
@@ -516,7 +659,12 @@ const Intelligence = (() => {
     if (!candidates.length) section.append(node("p","hint","No eligible writers for " + Matching.slotLabel(session.plan.slots[slot]) + ". Try widening the brief."));
     candidates.forEach((entry,index) => {
       const availability = state.availability.get(entry.writer.id) || {status:"unavailable-access",summary:availabilityText(entry.writer)};
-      section.append(buildCandidateNode(entry,index,new Map([[entry.writer.id,availability]])));
+      const card=buildCandidateNode(entry,index,new Map([[entry.writer.id,availability]]));
+      const item=card.querySelector(".candidate-item");
+      item.querySelector(".candidate-top").append(pinButton(entry,slot));
+      Workshop.proofs(item,entry);
+      if (lists.length===1 && entry.writer.published && entry.writer.calendarId) item.append(Workshop.schedulePanel([entry],session,"Find openings"));
+      section.append(card);
     });
     sessionsList.append(section);
     generateReportButton.disabled = !all.length;
@@ -536,6 +684,5 @@ const Intelligence = (() => {
     ].filter(Boolean).join("\n\n");
   }
 
-  return { init, setUser, analyze, attachProfile, setReviewList, updateReportLabel, render, report,
-    syncProfiles:rows => enrichment?.update(rows) };
+  return { init, setUser, analyze, attachProfile, setReviewList, updateReportLabel, render, report, syncProfiles,gaps };
 })();

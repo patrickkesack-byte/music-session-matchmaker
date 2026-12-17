@@ -15,9 +15,18 @@ const pairing = object({
   rosters: terms, excludedRosters: terms,
   slots: array(object({
     role: choice(...Matching.roles), published: { type: "boolean" },
-    required: groups, credits: groups, preferred: terms, references: terms, exclude: terms,
+    required: groups, credits: groups, preferred: terms, references: terms, exclude: terms, less:terms, freshWith:terms, sound:terms,
   })),
 });
+const refinement = object({changes:array(object({
+  slot:{type:"integer"}, action:choice("more","less","pin","unpin","reference","fresh","exclude","require","remove"), value:string,
+}))});
+const editInstructions = [
+  "Interpret ONLY the follow-up as edits to a music shortlist. Return changes, with one short term per change. Use the provided 1-based slot number, or 0 for the active slot.",
+  "More and less are soft style preferences. Keep or lock a named person means pin. Use the name typed, never invent a name. Use unpin to release.",
+  "Reference is a stylistic artist. Fresh is an artist the writer preferably hasn't worked with. Require or exclude only when explicitly requested. Remove drops an existing style preference.",
+  "Use verbatim terms from the follow-up. No other changes. Return an empty list for unsupported edits.",
+].join("\n");
 const enrichment = object({
   suggestions: array(object({
     kind: choice("role", "genre", "vocal", "production", "writing", "style", "influence", "session strength", "artist fit"),
@@ -35,7 +44,8 @@ const briefInstructions = [
   "Non-dance or non dance is a preference for breadth beyond dance. Leave dance out of all filters for that person. Keep crossover writers eligible. Only exclude for explicit bans like no dance credits. Vocalists are singers. A visiting act looking for collaborators is context, not an extra slot, sound reference or credit.",
   "A month without a specific day means the full month in the next applicable year. Use a range.",
   "credits contains AND groups of alternative artist names only for explicit prior work, credits or collaborations. Keep actual names. 'Worked with A or B' uses one group, 'A and B' uses two. Never infer a credit.",
-  "references are artists mentioned as sound references. Add 2-5 associated genre, mood or production tags to preferred for similarity matching, not required. Do not invent names.",
+  "references are named artists or tracks used as sound examples. For these, sound must contain 3 to 5 short related musical descriptors across vocal texture, writing, mood, production, tempo or genre. Use one concept per descriptor. Otherwise sound is empty. Do not invent artist names.",
+  "Put softer negatives like 'less pop' in less, never in exclude. freshWith contains only named artists for whom fresh pairings are sought e.g. HotLap if HotLap is seeking someone they haven't worked with. Never make this a required credit. No inferred names.",
   "rosters are allowed publisher names, excludedRosters are forbidden publishers. RX means Prescription Songs. Empty arrays if unspecified.",
   "Our writers means published. publishedScope only for exclusively published, include for at least one, all by default. minPublished is the total minimum (zero by default). A slot's published flag is true only when that specific slot must be published. 'Include one of our writers' means minPublished=1 with all slot flags false.",
   "Use empty arrays for absent constraints. Do not add filler words, location, or roles to preferred.",
@@ -71,6 +81,11 @@ function schedule(text, result, localDate) {
     const add = n => new Date(day.valueOf() + n * 86400000).toISOString().slice(0,10);
     return {scheduleMode:"range",specificDate:"",startDate:add(offset),endDate:add(offset+6)};
   }
+  if (/\b(?:for (?:the )?(?:next )?|over the next )(?:2|two) weeks\b/i.test(text) &&
+      !/\b(?:start(?:ing)?|from|january|february|march|april|may|june|july|august|september|october|november|december|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(text)) {
+    const day=new Date(localDate+"T00:00:00Z");
+    return {scheduleMode:"range",specificDate:"",startDate:localDate,endDate:new Date(+day+13*86400000).toISOString().slice(0,10)};
+  }
   return {scheduleMode:mode, specificDate:mode === "specific" ? date(result.specificDate) : "",
     startDate:mode === "range" ? date(result.startDate) : "",endDate:mode === "range" ? date(result.endDate) : ""};
 }
@@ -101,6 +116,7 @@ async function authorized(req) {
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
   const enrich = req.body?.mode === "profile";
+  const edit = req.body?.mode === "refine";
   const text = enrich ? Matching.creativeText({bio:req.body?.bio}) : String(req.body?.prompt || "").trim();
   if (!text || text.length > 5000) return res.status(400).json({error:"Supply between 1 and 5,000 characters."});
   const apiKey = process.env.OPENAI_API_KEY;
@@ -111,22 +127,25 @@ module.exports = async function handler(req, res) {
     const zone = String(req.body.timezone || "America/Los_Angeles");
     const date = new Intl.DateTimeFormat("en-US", { dateStyle:"full", timeZone:zone }).format(now);
     const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone:zone }).format(now);
-    const system = enrich ? enrichmentInstructions : briefInstructions + "\nLocal date " + date;
+    const slotRoles = (Array.isArray(req.body.roles) ? req.body.roles : []).slice(0,6).filter(r=>Matching.roles.includes(r));
+    const system = enrich ? enrichmentInstructions : edit ? editInstructions + "\nSlots " + slotRoles.join(", ") : briefInstructions + "\nLocal date " + date;
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(40000),
       body: JSON.stringify({
         model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+        ...(!enrich && /^gpt-4/.test(process.env.OPENAI_MODEL || "gpt-4o-mini") ? {temperature:0} : {}),
         messages: [{role:"system", content:system}, {role:"user", content:text}],
         response_format:{type:"json_schema", json_schema:{
-          name:enrich ? "profile_suggestions" : "pairing_constraints", strict:true, schema:enrich ? enrichment : pairing,
+          name:enrich ? "profile_suggestions" : edit ? "brief_edits" : "pairing_constraints", strict:true, schema:enrich ? enrichment : edit ? refinement : pairing,
         }},
       }),
     });
     if (!response.ok) return res.status(502).json({error:"The AI service is unavailable. Try again shortly."});
     const result = JSON.parse((await response.json()).choices[0].message.content);
     if (enrich) return res.status(200).json({suggestions:Matching.suggestions({bio:text},result.suggestions)});
+    if (edit) return res.status(200).json({changes:result.changes.slice(0,12)});
     const plan = Matching.ground(text,result);
     if (!plan.slots.length || plan.slots.length > 6) return res.status(422).json({error:"Specify between one and six people."});
     return res.status(200).json({

@@ -1434,7 +1434,9 @@ const pullSongwritersFromSupabase = async () => {
       saveSongwriters(remoteSorted, { skipRemote: true, skipSupabase: true });
       // Keep an open suggestion review intact while unrelated profiles sync.
       if (!songwriterList.querySelector(".profile-insights[open]")) refreshSongwriterUi();
-      renderLatestSessionResult();
+      if (!document.querySelector("#pairing-results-card .studio-panel[open], #pairing-results-card .refine-bar:focus-within, #pairing-results-card .swap-writer:focus")) {
+        renderLatestSessionResult();
+      }
     }
     Intelligence.syncProfiles(data || []);
     lastSupabaseSyncMs = Date.now();
@@ -1459,26 +1461,34 @@ const pushSongwritersToSupabase = async (items, previous) => {
       updated_at: record.updatedAt,
     };
   });
-  if (rows.length) {
+  // A profile edit cannot replace another user's credit review or team lineup.
+  const additions=rows.filter(row=>!before.has(row.id));
+  if (additions.length) {
     const { error } = await supabaseClient
       .from("songwriters")
-      .upsert(rows, { onConflict: "owner_id,id" });
+      .insert(additions);
     if (error) throw error;
+  }
+  for (const row of rows.filter(r=>before.has(r.id))) {
+    const {data,error}=await supabaseClient.from("songwriters")
+      .update({data:row.data,updated_at:row.updated_at})
+      .eq("owner_id",SHARED_OWNER_ID).eq("id",row.id).eq("updated_at",before.get(row.id)).select("id");
+    if (error) throw error;
+    if (!data?.length) throw new Error("Profile changed elsewhere. Wait for sync and reapply your edit.");
   }
 
   const localIds = new Set(items.map(w => w.id));
   const staleIds = previous.map(w => w.id).filter(id => id && !localIds.has(id));
   if (!staleIds.length) return;
 
-  const chunkSize = 200;
-  for (let i = 0; i < staleIds.length; i += chunkSize) {
-    const chunk = staleIds.slice(i, i + chunkSize);
-    const { error: deleteError } = await supabaseClient
+  for (const id of staleIds) {
+    const { data, error: deleteError } = await supabaseClient
       .from("songwriters")
       .delete()
       .eq("owner_id", SHARED_OWNER_ID)
-      .in("id", chunk);
+      .eq("id",id).eq("updated_at",before.get(id)).select("id");
     if (deleteError) throw deleteError;
+    if (!data?.length) throw new Error("Profile changed elsewhere. Wait for sync before deleting.");
   }
 };
 
@@ -1498,6 +1508,7 @@ const queueSupabaseSongwriterPush = (songwriters, previous) => {
       await pushSongwritersToSupabase(snapshot, base.previous);
       setSharedSyncStatus("Supabase sync active.");
     } catch (error) {
+      songwriterStatus.textContent = error.message || "Could not save roster changes.";
       setSharedSyncStatus(error.message || "Supabase sync failed.", true);
     } finally {
       supabaseWriting--;
@@ -3353,6 +3364,7 @@ const switchView = (viewKey) => {
 
 const matchesSearch = (writer, query) => {
   if (!query) return true;
+  if (query === "needs:review") return Intelligence.gaps(writer).length > 0;
   if (query === "needs:bio") return !Matching.creativeText(writer);
   const haystack = [
     writer.name || "",
@@ -3369,6 +3381,7 @@ const matchesSearch = (writer, query) => {
     ...(writer.roles || []),
     ...(writer.tags || []),
     ...Matching.aiItems(writer).filter(s => s.kind !== "role").map(s => s.value),
+    ...(writer.creditReviews || []).filter(r=>r.type!=="Dismissed").flatMap(r=>[r.artist,r.work]),
   ]
     .join(" ")
     .toLowerCase();
@@ -5675,7 +5688,8 @@ songwriterList.addEventListener("click", (event) => {
     const writer = writers.find((w) => w.id === writerId);
     if (!writer) return;
 
-    const confirmed = window.confirm(`Delete ${writer.name}?`);
+    const attached=writer.teamRooms?.length || 0;
+    const confirmed = window.confirm(`Delete ${writer.name}?` + (attached ? ` This will also delete ${attached} shared room(s). Move them to private first to keep them.` : ""));
     if (!confirmed) return;
 
     const nextWriters = writers.filter((w) => w.id !== writerId);
