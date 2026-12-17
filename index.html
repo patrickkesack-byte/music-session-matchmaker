@@ -208,6 +208,11 @@
 
         <details id="saved-rooms" class="card hidden">
           <summary>Saved rooms &amp; outcomes</summary>
+          <details id="past-session" class="studio-panel">
+            <summary>Log a past session</summary>
+            <p class="hint">Record who actually came, including sessions booked outside this app. Saves privately on this device. Use Share with team to include it in team history.</p>
+            <form id="past-session-form"></form>
+          </details>
           <div id="saved-rooms-list"></div>
         </details>
         <div id="pairing-results-card" class="card hidden">
@@ -262,6 +267,14 @@
             <button type="button" class="mini-btn ghost hidden" id="ai-missing">Show missing bios</button>
             <button type="button" class="mini-btn ghost" id="profile-gaps">Review profile gaps</button>
             <button type="button" class="mini-btn ghost" id="dna-filter">Show researched writers</button>
+            <details class="brief-details dna-import">
+              <summary>Fill missing bios</summary>
+              <p class="hint">Paste one line per writer in the format Name | Bio | HTTPS source. Only blank or placeholder bios can be filled. Normal AI analysis applies after sync.</p>
+              <textarea id="bio-lines" rows="4" aria-label="Sourced bios"></textarea>
+              <button type="button" class="mini-btn ghost" id="bio-check">Preview bios</button>
+              <p id="bio-progress" class="hint" role="status"></p>
+              <div id="bio-preview"></div>
+            </details>
             <details class="brief-details dna-import">
               <summary>Import artist research</summary>
               <p class="hint">Preview a shared research update. Use a review date (YYYY-MM-DD) on line one and one source per line below it. Separate fields with | and list multiple traits or connections with commas. Leave optional fields blank.</p>

@@ -68,6 +68,26 @@ const Research = ((M,C)=>{
     return {id:"visitor:"+key(name),label:name,external:true,research:{name,date:result.date,sources:result.sources}};
   }
 
+  function previewBios(input,rows) {
+    const lines=input.trim().split(/\r?\n/).filter(line=>line.trim());
+    if (!lines.length || lines.length>100) throw Error("Enter 1–100 bios.");
+    const seen=new Set();
+    return lines.map((line,i)=>{
+      const [name,bio,link,...extra]=line.split("|").map(t=>t.trim());
+      const url=C.safeUrl(link);
+      const matches=rows.filter(r=>same(r.data.name,name));
+      const row=matches[0];
+      const fail=msg=>{throw Error("Line "+(i+1)+" · "+msg);};
+      if (!name || matches.length!==1 || seen.has(row.id)) fail("Use one unique roster name per writer.");
+      if (M.hasBio(row.data)) fail("A bio already exists for "+name+".");
+      if (row.data.researchAttempt) fail("Research in progress. Try again after sync.");
+      if (extra.length || !url || !M.hasBio({bio}) || bio.length<30 || bio.length>4000 || /@|https?:\/\//i.test(bio))
+        fail("Check the bio and HTTPS source. Keep contact details and links out of the bio.");
+      seen.add(row.id);
+      return {row,changes:{bio,bioSource:{url,source:M.sourceKey(bio),date:today()}}};
+    });
+  }
+
   // Claim a specific row version before the billable call. A stale or crashed
   // claim needs explicit retry, so another tab never silently repeats a search.
   async function patch(client,owner,row,changes) {
@@ -130,6 +150,6 @@ const Research = ((M,C)=>{
     if(!reason) await Promise.all(Array.from({length:7},worker));
     return {done,errors,conflicts,reason};
   }
-  return {status,current,manual,overlap,assess,visitor,external,processRow,patch,run,validName};
+  return {status,current,manual,overlap,assess,visitor,external,processRow,patch,run,validName,previewBios};
 })(typeof module!=="undefined"?require("./matching"):Matching,typeof module!=="undefined"?require("./creative"):Creative);
 if(typeof module!=="undefined") module.exports=Research;

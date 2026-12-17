@@ -74,6 +74,9 @@ const ResearchUI=(()=>{
   }
   function setUser(id) {
     job=null;
+    by("bio-lines").value="";
+    by("bio-progress").textContent="";
+    by("bio-preview").replaceChildren();
     by("identity-results").hidden=true;
     by("identity-results").replaceChildren();
     rows=[];
@@ -230,7 +233,55 @@ const ResearchUI=(()=>{
       panel.append(undo);
     }
   }
+  function previewBios() {
+    const user=account, panel=by("bio-preview"), status=by("bio-progress"), input=by("bio-lines");
+    panel.replaceChildren();
+    if(!active(user)) return;
+    let items;
+    try { items=Research.previewBios(input.value,rows); }
+    catch(e) {status.textContent=e.message;return;}
+    status.textContent=items.length+" missing bios matched. Check the text and sources before saving.";
+    for(const {row,changes} of items) {
+      const link=draft("a","dna-source",row.data.name+" · "+new URL(changes.bioSource.url).hostname);
+      link.href=changes.bioSource.url;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      panel.append(link,draft("p","hint",changes.bio));
+    }
+    const save=button("Save "+items.length+" bios",async()=>{
+      const ready=()=>active(user) && !job && !comparing && !supabaseWriting && !supabasePushTimeout && !inlineEditingWriterId;
+      if(!ready()) {status.textContent="Wait for other changes to sync first.";return;}
+      input.disabled=save.disabled=by("bio-check").disabled=true;
+      let saved=0;
+      const failed=[];
+      try {
+        for(const {row,changes} of items) {
+          if(!ready()) break;
+          try {
+            const result=await Research.patch(supabaseClient,SHARED_OWNER_ID,row,changes);
+            if(result?.data.bio===changes.bio && result.data.bioSource?.url===changes.bioSource.url) saved++;
+            else failed.push(row.data.name);
+          } catch { failed.push(row.data.name); }
+          if(!active(user)) return;
+          status.textContent="Saved "+saved+" of "+items.length+" bios…";
+        }
+        if(!active(user)) return;
+        await pullSongwritersFromSupabase();
+        if(!active(user)) return;
+        status.textContent="Saved "+saved+" of "+items.length+" bios."+
+          (failed.length?" Check changed or unsaved profiles · "+failed.join(", "):"");
+        if(saved===items.length) input.value="";
+        panel.replaceChildren();
+      } finally { input.disabled=save.disabled=by("bio-check").disabled=false; }
+    });
+    panel.append(save);
+  }
   function init(request) {
+    by("bio-check").onclick=previewBios;
+    by("bio-lines").oninput=()=>{
+      by("bio-preview").replaceChildren();
+      by("bio-progress").textContent="";
+    };
     by("identity-scan").onclick=compareSaved;
     analyze=request;
     by("web-start").onclick=()=>{if(job) {job.pause=true;draw();} else start(["pending"]);};

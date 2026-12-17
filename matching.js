@@ -901,12 +901,25 @@ const Matching = (() => {
     return plan(next);
   }
 
+  const sessionOutcomes=["Held","Demo","Hold","Cut","Released"];
+  function loggedSession(date,people,outcome,again,today,existing) {
+    if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0,10)!==date || date>today) throw Error("Choose a real date through today.");
+    if (!sessionOutcomes.includes(outcome) || !["Yes","No","Undecided"].includes(again)) throw Error("Choose an outcome.");
+    if (people.length<2 || people.length>6 || people.some(w=>!w?.id || !w.name) ||
+      new Set(people.map(w=>w.id)).size!==people.length) throw Error("Select two to six distinct roster writers.");
+    const ids=people.map(w=>w.id);
+    if(existing.some(r=>r.sessionDate===date && r.ids.length===ids.length && ids.every(id=>r.ids.includes(id))))
+      throw Error("Already logged. Update the saved outcome below.");
+    return {sessionDate:date,ids,names:people.map(w=>w.name),outcome,again};
+  }
   function memory(records) {
     const pairs=new Map();
     const counted=new Set();
     for (const r of records) {
-      if (counted.has(r.id)) continue;
-      counted.add(r.id);
+      const event=r.sessionDate ? JSON.stringify([r.sessionDate,...r.ids.slice().sort()]) : r.id;
+      if (counted.has(event)) continue;
+      counted.add(event);
       const weight=({Held:1,Demo:3,Hold:4,Cut:5,Released:6})[r.outcome]||0;
       if (!weight || r.again==="No") continue;
       r.ids.forEach((id,i)=>r.ids.slice(0,i).forEach(other=>{
@@ -917,6 +930,6 @@ const Matching = (() => {
     return pairs;
   }
 
-  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, hasBio, creativeText, sourceKey, isCurrent, aiItems, suggestions, roleLabel, slotLabel, readBio, rapInBio, rank, valid, ids, signature, describe, propose, swaps };
+  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, loggedSession, sessionOutcomes, hasBio, creativeText, sourceKey, isCurrent, aiItems, suggestions, roleLabel, slotLabel, readBio, rapInBio, rank, valid, ids, signature, describe, propose, swaps };
 })();
 if (typeof module !== "undefined") module.exports = Matching;

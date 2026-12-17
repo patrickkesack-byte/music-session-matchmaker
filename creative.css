@@ -44,3 +44,8 @@
 .identity-bio,.identity-source { font-size:.84rem; line-height:1.5; margin:.55rem 0; }
 .identity-bio { padding:.55rem; background:#f7f7f4; }
 @media(max-width:640px){.identity-row{grid-template-columns:1fr;}#identity-results{padding:.65rem;}}
+#past-session-form {display:grid;gap:.65rem;margin-top:.8rem}
+#past-session-form .dna-actions {margin:0}
+#past-session-form .studio-field {min-width:0;flex:1 1 15rem}
+#past-session-form button {justify-self:start;width:auto}
+#past-session-form .hint:empty {display:none}

@@ -51,6 +51,9 @@ const Intelligence = (() => {
     ResearchUI.init(analyze);
     CreativeUI.init();
     byId("run-audit").addEventListener("click",runAudit);
+    byId("past-session").addEventListener("toggle",()=>{
+      if (byId("past-session").open && userId) setupSessionLog();
+    });
     byId("profile-gaps").addEventListener("click", () => {
       writerSearchInput.value = "needs:review";
       writerSearchInput.dispatchEvent(new Event("input"));
@@ -74,6 +77,8 @@ const Intelligence = (() => {
   function setUser(id) {
     if (id === userId) return;
     userId = id;
+    byId("past-session").open=false;
+    byId("past-session-form").replaceChildren();
     byId("audit-results").replaceChildren();
     ResearchUI.setUser(id);
     CreativeUI.clear();
@@ -180,6 +185,14 @@ const Intelligence = (() => {
   function attachProfile(item, writer) {
     const details = item.querySelector(".profile-insights");
     details.before(CreativeUI.dna(writer,history));
+    const sourceUrl=Creative.safeUrl(writer.bioSource?.url);
+    if(sourceUrl && writer.bioSource.source===Matching.sourceKey(writer.bio)) {
+      const link=node("a","dna-source","Bio source · "+new URL(sourceUrl).hostname);
+      link.href=sourceUrl;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      details.before(link);
+    }
     const missing=gaps(writer);
     if (missing.length) details.before(node("p","gap-note","Review · "+missing.join(" · ")));
     const stored = Matching.isCurrent(writer);
@@ -315,7 +328,8 @@ const Intelligence = (() => {
     return [...shared,...saved().filter(r=>!shared.some(other=>other.id===r.id))];
   }
   function syncProfiles(rows) {
-    const next=rows.flatMap(row=>(row.data.teamRooms||[]).filter(r=>r.ids?.[0]===row.id && r.session?.plan?.slots));
+    const next=rows.flatMap(row=>(row.data.teamRooms||[]).filter(r=>r.ids?.[0]===row.id &&
+      (r.session?.plan?.slots || (r.sessionDate && Matching.sessionOutcomes.includes(r.outcome)))));
     if (!same(shared,next)) {
       shared=next;
       renderSaved();
@@ -350,10 +364,66 @@ const Intelligence = (() => {
     }
   }
 
+  function setupSessionLog() {
+    const form=byId("past-session-form"), owner=userId;
+    form.replaceChildren();
+    const today=()=>new Intl.DateTimeFormat("sv-SE").format(new Date());
+    const date=Workshop.field(form,"Session date","","date");
+    date.max=today();
+    date.required=true;
+    const names=node("datalist");
+    names.id="past-session-names";
+    const writers=loadSongwriters();
+    const choices=new Map();
+    for(const w of writers) {
+      const label=[w.name,w.roster,w.location].filter(Boolean).join(" · ");
+      const unique=choices.has(label)?label+" · "+w.id:label;
+      choices.set(unique,w);
+      names.append(new Option(unique,unique));
+    }
+    const members=node("div","dna-actions");
+    form.append(names,members);
+    const add=button("Add writer",()=>{
+      const field=Workshop.field(members,"Writer "+(members.children.length+1));
+      field.setAttribute("list",names.id);
+      field.placeholder="Type a roster name";
+      if(members.children.length<=2) field.required=true;
+      add.disabled=members.children.length>=6;
+    });
+    form.append(add);
+    add.click();add.click();
+    const outcome=Workshop.field(form,"Outcome","","",["",...Matching.sessionOutcomes]);
+    outcome.required=true;
+    const again=Workshop.field(form,"Pair again?","Undecided","",["Undecided","Yes","No"]);
+    const submit=node("button","mini-btn","Log session");
+    submit.type="submit";
+    const status=node("p","hint");
+    status.setAttribute("role","status");
+    form.append(submit,status);
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if(!owner || owner!==userId) return;
+      try {
+        const current=loadSongwriters();
+        const people=Array.from(members.querySelectorAll("input"),input=>input.value.trim()).filter(Boolean).map(value=>{
+          const selected=choices.get(value);
+          const found=current.filter(w=>selected?w.id===selected.id && w.name===selected.name:Matching.norm(w.name)===Matching.norm(value));
+          return found.length===1 ? found[0] : null;
+        });
+        const entry=Matching.loggedSession(date.value,people,outcome.value,again.value,today(),history());
+        localStorage.setItem(key(),JSON.stringify([{...entry,id:crypto.randomUUID()},...saved()]));
+        renderSaved();
+        form.reset();
+        status.textContent="Saved privately · "+entry.names.join(" + ")+" · "+entry.sessionDate;
+        if(state && showLatestPairingResults) render(state.session,current);
+      } catch(e) {status.textContent=e.message;}
+    };
+  }
+
   function renderSaved() {
     const list = byId("saved-rooms-list");
     const rooms = userId ? history() : [];
-    byId("saved-rooms").classList.toggle("hidden", !rooms.length);
+    byId("saved-rooms").classList.toggle("hidden", !userId);
     list.replaceChildren();
     if (!rooms.length) return;
     list.append(node("p","hint","Private rooms stay on this device. Share a lineup, filters, dates and outcomes with the roster team. Shared rooms are stored with the first writer and are lost if that profile is deleted."));
@@ -378,8 +448,9 @@ const Intelligence = (() => {
         byId("saved-rooms").open = false;
         render(session,loadSongwriters(),record);
       });
-      row.append(open,status);
-      const outcome=Workshop.field(row,"Outcome",record.outcome||"Saved","",["Saved","Invited","Accepted","Held","Demo","Hold","Cut","Released","Cancelled"]);
+      row.append(record.sessionDate ? node("strong","",record.sessionDate+" · "+record.names.join(" + ")) : open,status);
+      const outcome=Workshop.field(row,"Outcome",record.outcome||"Saved","",record.sessionDate ? Matching.sessionOutcomes :
+        ["Saved","Invited","Accepted",...Matching.sessionOutcomes,"Cancelled"]);
       const again=Workshop.field(row,"Pair again?",record.again||"Undecided","",["Undecided","Yes","No"]);
       const update=async action=>{
         const local=saved().filter(r=>r.id!==record.id);
@@ -387,7 +458,11 @@ const Intelligence = (() => {
         row.querySelectorAll("button,select").forEach(c=>c.disabled=true);
         const account=userId;
         try {
-          if (action==="share") {
+          if (action==="share" && record.sessionDate) {
+            const participants=loadSongwriters();
+            if(!record.ids.every(id=>participants.some(w=>w.id===id))) throw Error("A participant is no longer on the roster.");
+            await writeShared(record,next);
+          } else if (action==="share") {
             if (!session) throw new Error("Open a new search first.");
             const {id,plan,location,schedule,publishedOnly,includePublished,createdAt,focus,direction,useResearch}=session;
             const title=record.names.join(" + ");

@@ -26,6 +26,10 @@ The comparison turns saved research off and on for the same roster. It checks fo
 
 **Show missing bios** includes placeholder text such as TBD. Use **Review profile gaps** to check possible conflicts between a writer’s bio and listed city. An explicit location takes precedence over old city tags. Separate remote tags still work.
 
+For sourced updates, **Songwriters → Fill missing bios** previews up to 100 lines in the format `Name | Bio | HTTPS source`. Every name must match one roster entry, and only placeholders are eligible. The app checks row versions on save, links the source to that specific bio and uses the normal AI enrichment settings after sync.
+
+**Pairing → Saved rooms & outcomes → Log a past session** records a completed session even if it was booked outside the app. Enter two to six roster participants, a date and the latest milestone. Save privately first. The team sees a log only when you choose to share it. Update the existing entry as the song progresses. The same lineup and date count once.
+
 ## Live artist research
 
 **Songwriters → Research missing profiles** runs a one-time pass from a signed-in tab. Each versioned claim allows one billable web search for a public music name and standard roles. Only those fields are sent for research. The browser compares the findings with the existing bio locally. Closing the tab stops new work. In-flight profiles left interrupted after two minutes require an explicit retry. Completed records are shared through Supabase. There is no recurring bill by default.
