@@ -354,33 +354,6 @@ const STRICT_INTENT_SINGLE_TAGS = new Set([
   "afro",
 ]);
 
-const BIO_GENRE_KEYWORD_TAG_MAP = [
-  { pattern: /r&b|rnb|rhythm and blues|soul/, tags: ["r&b"] },
-  { pattern: /dance[\s-]?pop/, tags: ["dance pop", "pop", "dance"] },
-  { pattern: /\bpop\b|top ?40|radio pop/, tags: ["pop"] },
-  { pattern: /house|tech ?house/, tags: ["house"] },
-  { pattern: /techno/, tags: ["techno"] },
-  { pattern: /trance/, tags: ["trance"] },
-  { pattern: /edm|electronic|festival/, tags: ["edm", "electronic"] },
-  { pattern: /indie|alternative/, tags: ["indie"] },
-  { pattern: /k[\s-]?pop/, tags: ["kpop"] },
-  { pattern: /country/, tags: ["country"] },
-  { pattern: /latin|reggaeton/, tags: ["latin"] },
-  { pattern: /afrobeat|afrobeats|afro/, tags: ["afrobeat", "afro"] },
-];
-
-const CREDIT_ARTIST_GENRE_TAG_MAP = [
-  ["dua lipa", ["pop", "dance pop"]],
-  ["charli xcx", ["pop", "dance pop"]],
-  ["beyonce", ["pop", "r&b"]],
-  ["rihanna", ["pop", "r&b"]],
-  ["tiesto", ["edm", "dance"]],
-  ["meduza", ["edm", "dance", "house"]],
-  ["kaskade", ["edm", "dance", "house"]],
-  ["martin garrix", ["edm", "dance"]],
-  ["gryffin", ["edm", "dance pop"]],
-];
-
 const normalizeList = (text) =>
   String(text || "")
     .split(",")
@@ -456,33 +429,6 @@ const normalizeTagsArray = (tags) =>
     )
   );
 
-const deriveGenreTagsFromBio = (bio) => {
-  const raw = String(bio || "").toLowerCase();
-  if (!raw.trim()) return [];
-  const normalized = ` ${normalizeLocationText(raw)} `;
-  const tags = new Set();
-  // A named collaborator is a separate clue in Matching, not a genre tag.
-  if (Matching.rapInBio(bio)) {
-    tags.add("hip-hop");
-    tags.add("rap");
-  }
-
-  BIO_GENRE_KEYWORD_TAG_MAP.forEach(({ pattern, tags: inferred }) => {
-    if (pattern.test(raw)) inferred.forEach((tag) => tags.add(tag));
-  });
-
-  CREDIT_ARTIST_GENRE_TAG_MAP.forEach(([artist, inferred]) => {
-    const needle = ` ${normalizeLocationText(artist)} `;
-    if (!needle.trim()) return;
-    if (normalized.includes(needle)) inferred.forEach((tag) => tags.add(tag));
-  });
-
-  return Array.from(tags);
-};
-
-const mergeWriterTagsWithBioGenres = (tags, bio) =>
-  unique([...normalizeTagsArray(tags), ...deriveGenreTagsFromBio(bio)]);
-
 const SEEKING_OPTIONS = Matching.roles;
 
 const TOPLINER_SUBFILTER_OPTIONS = [
@@ -504,6 +450,8 @@ const PRODUCER_SUBFILTER_OPTIONS = [
 
 const canonicalizeRole = (value) => {
   const normalized = String(value || "").trim().toLowerCase();
+  if (["songwriter", "writer", "co writer", "lyricist"].includes(normalized)) return "co-writer";
+  if (["vocalist", "vocals"].includes(normalized)) return "singer";
   if (normalized === "co-producer" || normalized === "co producer") return "producer";
   return normalized;
 };
@@ -659,13 +607,13 @@ const writerMatchesSessionLocation = (writer, sessionLocation) => {
   }
 
   const requestedMajorCity = getMajorCityCategory(requestedRaw) || requestedRaw;
-  const writerMajorCity = getMajorCityCategory(writerLocationRaw);
-
-  if (writerMajorCity && writerMajorCity === requestedMajorCity) return true;
-  if (locationAliasMatches(writerLocationRaw, requestedMajorCity)) return true;
-  if (writerTags.includes(requestedMajorCity)) return true;
-
-  return false;
+  // A profile may list several bases. Old city tags survive moves and edits.
+  const cluster = MAJOR_CITY_CLUSTERS.find(c => c.city === requestedMajorCity);
+  const aliases = cluster?.aliases || [requestedMajorCity];
+  if (["", "tbd", "unknown", "n a", "unspecified"].includes(writerLocationRaw)) {
+    return writerTags.some(tag => aliases.includes(tag));
+  }
+  return aliases.some(alias => locationAliasMatches(writerLocationRaw, alias));
 };
 
 const ensureLocationTag = (tags, location) => {
@@ -963,7 +911,8 @@ const setWriterCalendarProviderUi = () => {
 const normalizeSongwriterRecord = (writer) => {
   const createdAt = Number(writer?.createdAt) || Date.now();
   const updatedAt = Number(writer?.updatedAt) || createdAt;
-  const tags = mergeWriterTagsWithBioGenres(writer?.tags, writer?.bio);
+  // Matching reads the current bio directly. Never save guesses as roster tags.
+  const tags = normalizeTagsArray(writer?.tags);
   return {
     ...writer,
     createdAt,
@@ -1071,15 +1020,9 @@ const loadSongwriters = () => {
     }
     // Do not infer roles from tags. Roles must come from explicit role fields/checks.
     const normalizedRoles = Array.isArray(next.roles) ? normalizeRoles(next.roles) : [];
-    const forceCoWriterNames = new Set(["brieanna grace", "benni ola"]);
-    const normalizedName = String(next.name || "").trim().toLowerCase();
-    const withOverrides = forceCoWriterNames.has(normalizedName)
-      ? normalizeRoles([...normalizedRoles, "co-writer"])
-      : normalizedRoles;
-
-    if (JSON.stringify(withOverrides) !== JSON.stringify(next.roles || [])) {
+    if (JSON.stringify(normalizedRoles) !== JSON.stringify(next.roles || [])) {
       changed = true;
-      next = { ...next, roles: withOverrides };
+      next = { ...next, roles: normalizedRoles };
     }
     if (!["google", "icloud"].includes(next.calendarProvider)) {
       changed = true;
@@ -1418,6 +1361,7 @@ const mergeSongwritersForSupabase = (localItems, remoteItems) => {
   return Array.from(mergedById.values());
 };
 
+let pairingRefreshPending = false;
 const pullSongwritersFromSupabase = async () => {
   if (!canUseSupabase() || supabaseSyncInFlight || supabasePushTimeout || supabaseWriting) return;
   const user = supabaseUser.id;
@@ -1441,13 +1385,15 @@ const pullSongwritersFromSupabase = async () => {
       .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     if (JSON.stringify(localSorted) !== JSON.stringify(remoteSorted)) {
       saveSongwriters(remoteSorted, { skipRemote: true, skipSupabase: true });
+      pairingRefreshPending = true;
       // Keep an open suggestion review intact while unrelated profiles sync.
       if (!songwriterList.querySelector(".profile-insights[open]")) refreshSongwriterUi();
-      if (!document.querySelector("#pairing-results-card .studio-panel[open], #pairing-results-card .refine-bar:focus-within, #pairing-results-card .swap-writer:focus")) {
-        renderLatestSessionResult();
-      }
     }
     Intelligence.syncProfiles(data || []);
+    if (pairingRefreshPending && !document.querySelector("#pairing-results-card .studio-panel[open], #pairing-results-card .refine-bar:focus-within, #pairing-results-card .swap-writer:focus")) {
+      pairingRefreshPending = false;
+      renderLatestSessionResult();
+    }
     lastSupabaseSyncMs = Date.now();
     setSharedSyncStatus("Supabase sync active.");
   } catch (error) {
@@ -3377,7 +3323,7 @@ const matchesSearch = (writer, query) => {
   if (query === "research:gaps") return ["failed","missing","invalid","interrupted","dismissed"].includes(Research.status(writer));
   if (query === "has:research") return Creative.sources(writer).length > 0;
   if (query === "needs:review") return Intelligence.gaps(writer).length > 0;
-  if (query === "needs:bio") return !Matching.creativeText(writer);
+  if (query === "needs:bio") return !Matching.hasBio(writer);
   const haystack = [
     writer.name || "",
     writer.location || "",

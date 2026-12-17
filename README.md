@@ -18,6 +18,14 @@ These are estimates based on language in the bio. Sparse bios can still match on
 - Swap an eligible writer, request another lineup, or save a room in this account’s current browser. Room reports reflect the current lineup. Checkboxes in the role lists build a separate shortlist report.
 - Calendar checks are on demand for published writers with linked calendars. Unlinked calendars require direct confirmation. Individual dates do not guarantee a common time.
 
+## Checking pairing quality
+
+Use **Songwriters → Pairing audit → Run audit** after sync. The audit runs nine fixed briefs locally. Expand a brief to see the top five names and their evidence. Counts distinguish eligible candidates from people with evidence for a preference. Ties can fall back to alphabetical order.
+
+The comparison turns saved research off and on for the same roster. It checks for eligibility changes and validates the proposed room against its publishing and membership rules. Reviewed research can reinforce an eligible skill or suggest a stylistic connection. Required skills still need roster support. These checks measure evidence coverage and rule consistency. They do not measure real session outcomes, availability or how well AI interpreted a new brief.
+
+**Show missing bios** includes placeholder text such as TBD. Use **Review profile gaps** to check possible conflicts between a writer’s bio and listed city. An explicit location takes precedence over old city tags. Separate remote tags still work.
+
 ## Live artist research
 
 **Songwriters → Research missing profiles** runs a one-time pass from a signed-in tab. Each versioned claim allows one billable web search for a public music name and standard roles. Only those fields are sent for research. The browser compares the findings with the existing bio locally. Closing the tab stops new work. In-flight profiles left interrupted after two minutes require an explicit retry. Completed records are shared through Supabase. There is no recurring bill by default.

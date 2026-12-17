@@ -45,7 +45,7 @@ const Intelligence = (() => {
     const base=String(writer.bio||"").match(/\b(LA|Los Angeles|London|Miami|New York|Nashville|Berlin)[– -]based\b/i)?.[1];
     return [!writer.roles?.length && "missing role",unknown(writer.location) && "missing location",
       base && !writerMatchesSessionLocation({...writer,tags:[]},base) && "bio mentions "+base,
-      unknown(writer.roster) && "missing roster",!Matching.creativeText(writer) && "missing bio"].filter(Boolean);
+      unknown(writer.roster) && "missing roster",!Matching.hasBio(writer) && "missing bio"].filter(Boolean);
   }
   function init() {
     ResearchUI.init(analyze);
@@ -403,7 +403,7 @@ const Intelligence = (() => {
           }
           localStorage.setItem(key(),JSON.stringify(local));
           renderSaved();
-          if (state) drawBoard();
+          if (state && showLatestPairingResults) render(state.session,loadSongwriters());
         } catch(error) {
           status.textContent=error.message;
           row.querySelectorAll("button,select").forEach(c=>c.disabled=false);
@@ -442,10 +442,11 @@ const Intelligence = (() => {
     const profiles=writers.map(Matching.profile);
     const rooms=history(), memory=Matching.memory(rooms), feedback=votes();
     const line=text=>output.append(node("p","hint",text));
-    const missing=count(w=>/^(?:tbd|n a|unknown|not provided|bio pending update|pending|none)?$/.test(Matching.norm(w.bio)));
+    const missing=count(w=>!Matching.hasBio(w));
     const synced=new Date(lastSupabaseSyncMs).toLocaleString();
-    line(writers.length+" profiles · Last sync "+synced+" · "+missing+" missing or placeholder bios · "+
-      count(w=>gaps(w).some(t=>t.startsWith("bio mentions")))+" possible city conflicts");
+    const conflicts=writers.filter(w=>gaps(w).some(t=>t.startsWith("bio mentions")));
+    line(writers.length+" profiles · Last sync "+synced+" · "+missing+" missing or placeholder bios");
+    if (conflicts.length) line("Check listed city against bio for "+conflicts.map(w=>w.name).join(", "));
     line(profiles.filter(p=>p.bio.roles.length).length+" with roles in bios · "+
       profiles.filter(p=>p.bio.genres.length).length+" with genres in bios · "+
       profiles.filter(p=>p.evidence.length).length+" with listed credits or collaborators");
@@ -494,7 +495,7 @@ const Intelligence = (() => {
       output.append(detail);
     }
     line("Saved research changed "+changed+" of "+checks.reduce((n,c)=>n+c.length-2,0)+
-      " top-five lists · "+violations+" eligibility or room rule violations checked against the same roster without research");
+      " top-five lists · "+violations+" eligibility changes or invalid rooms");
   }
   function feedback(key,value,label) {
     if (!userId || !state) return;
@@ -504,10 +505,10 @@ const Intelligence = (() => {
     catch { sessionStatus.textContent="Feedback could not be saved on this device."; drawCandidates(); return; }
     const {session}=state;
     reportPanel.classList.add("hidden");
-    // Preserve swaps and saved lineups. Recompute the candidate lists immediately.
+    // Preserve deliberate swaps and saved lineups. Refresh automatic suggestions.
     render(session,loadSongwriters());
     sessionStatus.textContent=(value?"Feedback saved for similar searches on this device.":"Feedback removed.")+
-      (state.rooms.length?" Use Another room to refresh the lineup.":"");
+      (state.rooms.some(r=>r.chosen)?" Use Another room to replace a chosen lineup.":"");
   }
 
   function revise(current, draft, change) {
@@ -547,11 +548,11 @@ const Intelligence = (() => {
       if (record) modes.sort((a,b)=>Number(b===record.mode)-Number(a===record.mode));
       for (const mode of modes) {
         const prior = previous?.rooms.find(room => room.mode === mode);
-        const ids = record?.mode === mode ? record.ids : prior && slotIds(prior);
+        const ids = record?.mode === mode ? record.ids : prior?.chosen && slotIds(prior);
         const members = ids && resolve(ids, lists);
         if (members?.every(Boolean) && Matching.valid(members,plan) &&
             !rooms.some(r => Matching.signature(r.members) === Matching.signature(members))) {
-          rooms.push({mode,members});
+          rooms.push({mode,members,chosen:true});
         } else {
           if (record?.mode === mode) notice = "Saved writers no longer meet this brief. Showing current suggestions.";
           const room = Matching.propose(lists,plan,mode,rooms,[],memory);
@@ -638,6 +639,7 @@ const Intelligence = (() => {
         const next = options.find(e => e.writer.id === swap.value);
         if (!next) return;
         room.members[i] = next;
+        room.chosen = true;
         reportPanel.classList.add("hidden");
         drawBoard();
       });
@@ -657,6 +659,7 @@ const Intelligence = (() => {
     const save = button(exists ? "Saved" : "Save room", () => {
       const record = {id:crypto.randomUUID(),sessionId:session.id,session,mode:room.mode,ids:slotIds(room),names:room.members.map(e=>e.writer.name)};
       localStorage.setItem(key(),JSON.stringify([record,...saved()]));
+      room.chosen=true;
       renderSaved();
       byId("saved-rooms").open=true;
       drawBoard();
@@ -670,7 +673,7 @@ const Intelligence = (() => {
         state.history = [];
         state.notice = "No more unique rooms for these filters. Select again to cycle through earlier options.";
       } else {
-        rooms[active] = next;
+        rooms[active] = {...next,chosen:true};
         state.notice = "";
         reportPanel.classList.add("hidden");
       }

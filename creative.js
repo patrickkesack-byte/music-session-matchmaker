@@ -141,7 +141,12 @@ const Creative = ((M) => {
     function adjust(e,s) {
       const w=e.writer;
       const avoid=t=>[...s.less,...s.exclude].some(v=>same(v,t));
-      const first=terms=>terms.filter(t=>!avoid(t)).map(t=>M.soundMatch(e.profile,t)).find(Boolean);
+      const strongest=terms=>{
+        const best=terms.filter(t=>!avoid(t)).map(t=>M.soundMatch(e.profile,t)).filter(Boolean)
+          .sort((a,b)=>b.weight-a.weight)[0];
+        if (best?.fact && !e.facts.includes(best.fact)) e.facts.push(best.fact);
+        return best;
+      };
       const reason=t=>{ e.reasons+=" · "+t; };
       if (focus) {
         const link=relationship(focus,candidate(w,e.profile));
@@ -157,7 +162,7 @@ const Creative = ((M) => {
         if (e.prior && !penalized) e.score-=22;
         if (!fresh && past) { e.score+=Math.min(6,past); e.historyFit=true; }
         if (fresh && !link?.direct && !prior) e.unconfirmed=true;
-        const fit=s.preferBeyondDance ? null : first(focus.traits.slice(0,10));
+        const fit=s.preferBeyondDance ? null : strongest(focus.traits);
         if (fit) {
           // A small common thread can anchor an unexpected pairing, but cannot
           // outweigh the contrasting direction the team explicitly requested.
@@ -171,7 +176,7 @@ const Creative = ((M) => {
         }
       }
       if (direction.terms) {
-        const match=first(direction.terms);
+        const match=strongest(direction.terms);
         if (match) {
           e.score+=Math.round(10*match.weight);
           reason(direction.label+" · "+match.reason);
