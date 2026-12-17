@@ -126,3 +126,64 @@ test("API rejects missing auth and checks date, roles and evidence using mocked 
   assert.equal(new Date(res.data.endDate).getUTCDay(),0);
   assert.deepEqual(res.data.slots[0].required,[["house","techno"]]);
 });
+
+test("HotLap search prioritizes breadth and keeps dance writers with other genres eligible", () => {
+  const pool = [
+    writer("A","singer",["dance","house"]),
+    writer("B","singer",["dance","pop","dance pop"],{bio:"Dance-pop vocalist"}),
+    writer("C","singer",["country"]),
+    writer("D","topliner",["dance","r&b","hip hop","rap"],{bio:"Dance, R&B and hip-hop vocalist"}),
+    writer("E","singer",["dance","pop"],{location:"london"}),
+    writer("F","rapper",["rap"]),
+  ];
+  for (const term of ["non dance","non-dance","nondance"]) {
+    for (const role of ["topliner","singer"]) {
+      const search = "hotlap is in LA in january looking for " + term + " vocalists to work with";
+      const parsed = {slots:[{role,exclude:["dance"],required:[["dance"]],preferred:["non dance","dance","house"]}]};
+      const plan = M.plan(M.ground(search,parsed));
+      const results = rank(plan,pool).all;
+      assert.deepEqual(M.ids(results),["D","C","A","B"]);
+      assert.match(M.slotLabel(plan.slots[0]),/Dance experience welcome/);
+      assert.match(results[0].reasons,/R&B .*hip-hop/);
+      assert.doesNotMatch(results[0].reasons,/rap \(/);
+      assert.match(results[3].reasons,/Other genres unconfirmed/);
+    }
+  }
+});
+
+test("soft genre preference stays with the vocalist and respects hard requirements", () => {
+  const plan=M.ground("House producer and non-dance singer in LA, at least one of our writers", {
+    slots:[{role:"producer"},{role:"singer",required:[["dance"]],preferred:["non-dance"]}]});
+  assert.deepEqual(plan.slots.map(s=>s.preferBeyondDance),[false,true]);
+  assert.deepEqual(plan.slots[0].required,[["house"]]);
+  assert.deepEqual(plan.slots[1].required,[]);
+  assert.equal(plan.minPublished,1);
+  const singer = writer("C","singer",["dance","r&b"]);
+  const country = writer("D","singer",["country"]);
+  const strict=M.ground("LA singers with no dance credits",{slots:[{role:"singer"}]});
+  assert.deepEqual(M.ids(rank(strict,[singer,country]).all),["D"]);
+  const mixed=M.ground("dance producer and non-dance vocalist, no techno",{slots:[{role:"producer"},{role:"singer"}]});
+  assert.deepEqual(mixed.slots[0].required,[["dance"]]);
+  assert.deepEqual(mixed.slots[1].exclude,["techno"]);
+});
+
+test("a bare month is a range even if the model returned a single date, and explicit days survive",async ctx=>{
+  const original=process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY="fixture";
+  ctx.after(()=>{if(original===undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY=original;});
+  ctx.mock.timers.enable({apis:["Date"],now:Date.UTC(2026,11,17,12)});
+  const result={slots:[{role:"topliner",exclude:["dance"]}],scheduleMode:"specific",specificDate:"2027-01-01",location:"LA"};
+  ctx.mock.method(global,"fetch",async url=>({ok:true,json:async()=>url.endsWith("/auth/v1/user")
+    ? {email:"fixture@insomniac.com"} : {choices:[{message:{content:JSON.stringify(result)}}]}}));
+  const parse=async prompt=>{
+    const res={status(code){this.code=code;return this},json(data){this.data=data}};
+    await handler({method:"POST",headers:{authorization:"Bearer fixture"},body:{prompt}},res);
+    assert.equal(res.code,200);
+    return res.data;
+  };
+  const jan=await parse("hotlap is in LA in january looking for non dance vocalists to work with");
+  assert.deepEqual([jan.scheduleMode,jan.startDate,jan.endDate],["range","2027-01-01","2027-01-31"]);
+  assert.equal(jan.slots[0].preferBeyondDance,true);
+  assert.equal((await parse("find a producer during February 2028")).endDate,"2028-02-29");
+  assert.equal((await parse("find a producer in January 1st 2027")).scheduleMode,"specific");
+});

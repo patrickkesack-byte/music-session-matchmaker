@@ -32,6 +32,8 @@ const briefInstructions = [
   "Map writer to co-writer. Preserve specialist roles. Attach constraints to their own slot. Global preferences may apply to several slots.",
   "required is an AND of groups. Each anyOf is an OR of exact short tags. Use verbatim positive genre and skill requirements only. If none, return []. Preserve multi-word subgenres.",
   "Use preferred for vibes and sonic directions. Always put negative constraints in exclude. Never include a negated term among positives.",
+  "Non-dance or non dance is a preference for breadth beyond dance. Leave dance out of all filters for that person. Keep crossover writers eligible. Only exclude for explicit bans like no dance credits. Vocalists are singers. A visiting act looking for collaborators is context, not an extra slot, sound reference or credit.",
+  "A month without a specific day means the full month in the next applicable year. Use a range.",
   "credits contains AND groups of alternative artist names only for explicit prior work, credits or collaborations. Keep actual names. 'Worked with A or B' uses one group, 'A and B' uses two. Never infer a credit.",
   "references are artists mentioned as sound references. Add 2-5 associated genre, mood or production tags to preferred for similarity matching, not required. Do not invent names.",
   "rosters are allowed publisher names, excludedRosters are forbidden publishers. RX means Prescription Songs. Empty arrays if unspecified.",
@@ -48,6 +50,21 @@ function schedule(text, result, localDate) {
     const d = new Date(value);
     return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0,10) === value ? value : "";
   };
+  // Anchor a bare month to the user's local calendar. Defer narrower dates,
+  // ranges spanning months and day-of-week instructions to the brief parser.
+  const months = "january february march april may june july august september october november december".split(" ");
+  const monthNames = [...text.toLowerCase().matchAll(new RegExp("\\b(" + months.join("|") + ")\\b","g"))];
+  const month = monthNames[0];
+  if (monthNames.length === 1 && /\b(?:in|during|throughout|for)\s+$/i.test(text.slice(0,month.index)) &&
+      !/\b(?:early|mid|late|week(?:end)?s?|first|last|second|third|fourth|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|\d{1,2}(?:st|nd|rd|th)?)\b/i.test(text)) {
+    const number = months.indexOf(month[1]) + 1;
+    const [year, current] = localDate.split("-").map(Number);
+    const explicit = text.slice(month.index + month[0].length).match(/^\s*,?\s*(20\d\d)\b/);
+    const target = explicit ? Number(explicit[1]) : year + Number(number < current);
+    const iso = day => new Date(Date.UTC(target,number-1,day)).toISOString().slice(0,10);
+    return {scheduleMode:"range",specificDate:"",startDate:iso(1) < localDate && !explicit ? localDate : iso(1),
+      endDate:new Date(Date.UTC(target,number,0)).toISOString().slice(0,10)};
+  }
   if (/\bnext week\b/i.test(text) && !/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/i.test(text)) {
     const day = new Date(localDate + "T00:00:00Z");
     const offset = 7 - (day.getUTCDay() + 6) % 7;

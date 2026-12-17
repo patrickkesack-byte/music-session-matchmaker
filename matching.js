@@ -23,6 +23,7 @@ const Matching = (() => {
       role: s.role, required: groups(s.required), credits: groups(s.credits),
       preferred: list(s.preferred), references: list(s.references), exclude: list(s.exclude),
       published: s.published === true,
+      preferBeyondDance: s.preferBeyondDance === true,
     }));
     const minPublished = Math.max(parsed.publishedScope === "include" ? 1 : 0, Number(parsed.minPublished) || 0);
     if (slots.length === 1 && minPublished) slots[0].published = true;
@@ -60,6 +61,10 @@ const Matching = (() => {
       for (const slot of result.slots) if (slot.role === "multi-instrumentalist") slot.role = "producer";
     }
     const requested = explicitRoles(prompt);
+    // A vocalist search should include singers and topliners, not every rapper.
+    if (requested.length === 1 && requested[0] === "singer" && /\bvocalists?\b/i.test(text)) {
+      for (const slot of result.slots) if (slot.role === "topliner") slot.role = "singer";
+    }
     if (requested.length === 1 && !/\b(?:full room|build a room|pair (?:me |them )?with|another person|someone (?:to|who)|plus someone|also need)\b/.test(prompt)) {
       const matching = result.slots.filter(s => s.role === requested[0]);
       if (matching.length) result.slots = matching;
@@ -79,6 +84,14 @@ const Matching = (() => {
     }
     const genres = "deep house|tech house|latin house|progressive house|drum and bass|dance pop|hiphop|kpop|rnb|house|techno|pop|country|trap|rap|electronic|indie|trance|afrobeat|dance";
     const negative = [...prompt.matchAll(new RegExp("\\b(?:no|without|avoid|exclude|nothing too|not too) (" + genres + "|commercial)\\b","g"))].map(m=>m[1]);
+    const crossover = /\bnon ?dance\b/.test(prompt) && !negative.includes("dance") &&
+      !/\b(?:never|zero|no|without|exclude)\b.{0,25}\bdance (?:credits?|experience|background|releases?|history)\b/.test(prompt);
+    const focusRoles = new Set();
+    if (crossover) {
+      for (const m of prompt.matchAll(/\bnon ?dance\b(?: [a-z]+){0,2}? (singers?|vocals?|top ?liners?|producers?|artists?|co writers?|songwriters?|writers?|rappers?)\b/g)) {
+        explicitRoles(m[1]).forEach(r=>focusRoles.add(r));
+      }
+    }
     const reference = text.match(/\b(?:between|somewhere between)\s+([^,.\n]+?)\s+and\s+([^,.\n]+)(?=[,.\n]|$)/i);
     const worked = text.match(/\b(?:worked with|collaborated with|produced for|written for|written with)\s+(.+?)(?=[,;.!?]?\s+(?:in|for|on|next|this|but|no|without|who|with)\s|[,;.!?]?$)/i);
     for (const slot of result.slots) {
@@ -87,6 +100,9 @@ const Matching = (() => {
         slot.published = false;
       }
       const negated = term => ["no ", "not ", "without ", "avoid ", "exclude ", "nothing too "].some(prefix => literal(prefix + term));
+      const focus = result.slots.length === 1 || !focusRoles.size || focusRoles.has(slot.role) ||
+        (slot.role === "topliner" && focusRoles.has("singer") && !requested.includes("topliner"));
+      slot.preferBeyondDance = crossover && focus;
       const terms = unique([...slot.required.flat(), ...slot.preferred, ...slot.exclude]);
       slot.exclude = unique([...slot.exclude.filter(literal).map(t=>t.replace(/^too /,"")), ...terms.filter(negated), ...negative]);
       const allowed = term => literal(term) && !slot.exclude.includes(term);
@@ -107,6 +123,17 @@ const Matching = (() => {
         if (required.length) {
           slot.required = slot.required.filter(g => !g.some(t => required.includes(norm(t))));
           slot.required.push(required);
+        }
+      }
+      if (crossover) {
+        // "non dance" can be parsed as a positive genre, a ban, or both.
+        // Clean up after adjacent genre/role inference, keeping other roles scoped.
+        const isDance = t => /^(?:non ?)?dance(?: music)?$/.test(norm(t));
+        slot.exclude = slot.exclude.filter(t => !isDance(t));
+        if (slot.preferBeyondDance) {
+          slot.required = slot.required.map(g => g.filter(t => !isDance(t))).filter(g => g.length);
+          slot.preferred = slot.preferred.filter(t => !isDance(t) && literal(t));
+          slot.references = slot.references.filter(t => !isDance(t));
         }
       }
       slot.preferred = slot.preferred.filter(t => !slot.exclude.includes(t) && !slot.required.flat().includes(t));
@@ -201,7 +228,7 @@ const Matching = (() => {
     }).slice(0, 10);
   }
 
-  const slotLabel = s => [s.published && "Published", s.role, ...s.required.map(g => g.join(" or ")),
+  const slotLabel = s => [s.published && "Published", s.role, s.preferBeyondDance && "Prefer other genres · Dance experience welcome", ...s.required.map(g => g.join(" or ")),
     ...s.credits.map(g => "worked with " + g.join(" or ")), ...s.exclude.map(t => "no " + t)].filter(Boolean).join(" · ");
   const exactCredit = (p, term) => p.evidence.find(e => {
     const key = norm(term);
@@ -217,6 +244,33 @@ const Matching = (() => {
     }
     if (p.tags.some(tag => has(tag, key))) return "tag";
     return has(p.context, key) ? "bio" : "";
+  }
+
+  // Group synonyms so a single rap tag expanded into hip-hop can't earn two bonuses.
+  const otherGenres = [
+    ["R&B", "rnb", "rhythm and blues"], ["soul", "soul", "neo soul"], ["pop", "pop"],
+    ["hip-hop", "hiphop", "rap", "drill"], ["K-pop", "kpop"], ["rock", "rock", "punk", "metal", "grunge"],
+    ["country", "country", "americana"], ["folk", "folk"], ["indie", "indie", "alternative"],
+    ["Latin", "reggaeton", "bachata", "salsa", "latin pop"], ["Afrobeats", "afrobeats", "afrobeat"],
+    ["jazz", "jazz"], ["blues", "blues"], ["reggae", "reggae"], ["gospel", "gospel"],
+    ["classical", "classical"], ["funk", "funk"], ["singer-songwriter", "singer songwriter"],
+  ];
+  function outsideDance(p) {
+    const strip = text => text.replace(/\b(?:dance pop|electro pop|indie dance|pop house|rhythm and blues)\b/g,
+      t => t === "rhythm and blues" ? "rnb" : " ");
+    const context = strip(p.context);
+    const tags = p.tags.map(strip);
+    const inferred = aiItems(p.writer).filter(i => i.kind === "genre").map(i => strip(norm(i.value)));
+    const hits = [];
+    for (const [label,...terms] of otherGenres) {
+      const matches = text => terms.some(term => has(text,term));
+      // The older importer also creates a separate pop tag for dance-pop alone.
+      if (label === "pop" && !matches(context) && (p.tags.includes("dance pop") || has(p.context,"dance pop"))) continue;
+      if (matches(context)) hits.push({label,source:"bio",weight:1});
+      else if (tags.some(matches)) hits.push({label,source:"tag",weight:0.8});
+      else if (inferred.some(matches)) hits.push({label,source:"AI suggestion",weight:0.4});
+    }
+    return hits.sort((a,b)=>b.weight-a.weight).slice(0,3);
   }
 
   function rate(p, s) {
@@ -240,7 +294,15 @@ const Matching = (() => {
       covered.push(proof.key);
     }
     let earned = 0;
-    const possible = s.references.length * 2 + s.preferred.length;
+    const possible = s.references.length * 2 + s.preferred.length + (s.preferBeyondDance ? 2 : 0);
+    if (s.preferBeyondDance) {
+      const hits = outsideDance(p);
+      if (hits.length) {
+        earned += 1.6 * hits[0].weight + 0.4 * (hits[1]?.weight || 0);
+        reasons.push("Beyond dance — " + hits.map(h => h.label + " (" + h.source + ")").join(", "));
+        covered.push(...hits.map(h=>h.label));
+      } else reasons.push("Other genres unconfirmed");
+    }
     for (const term of s.references) {
       const proof = exactCredit(p, term);
       if (proof) {
@@ -272,7 +334,7 @@ const Matching = (() => {
     const score = Math.round((primary ? 50 : 45) + (possible ? 50 * earned / possible : 50));
     const role = primary ? s.role : s.role + " via " + (specialist ? "specialty" : writer.roles.join(", "));
     return { writer, score, profile: p, role: s.role, covered, reasons: [role, ...unique(reasons),
-      possible && !earned ? "No preference evidence" : ""].filter(Boolean).join(" · ") };
+      possible && !earned && !s.preferBeyondDance ? "No preference evidence" : ""].filter(Boolean).join(" · ") };
   }
 
   function rank(session, writers, locationMatches) {

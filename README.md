@@ -6,6 +6,7 @@ SESSIONS helps a publishing team find collaborators, build writing rooms, and re
 
 Describe the people, sound, location and dates in one brief. The authenticated AI endpoint extracts up to six individual slots. Open **How the brief was read** to check the interpretation. Search again to correct it.
 
+- “Non-dance vocalists in LA in January” ranks singers and topliners with other genre evidence higher. Dance experience is welcome. The reason lists the relevant genres and sources. Use “no dance credits” for the stricter dance profile filter. A bare month like “in January” uses a date range.
 - “House or techno producer and a soulful topliner in LA, include one of our writers” returns independent role lists and rooms that meet the published minimum.
 - “LA producer who worked with Kim Petras” looks for credit or collaborator evidence. Stylistic references influence ranking separately.
 - A room uses distinct writers. Best fit favors creative matches and listed links, Wildcard emphasizes complementary strengths across rosters, and Discovery favors eligible people outside the other rooms. These are suggestions based on roster data. Actual chemistry and availability need confirmation.
