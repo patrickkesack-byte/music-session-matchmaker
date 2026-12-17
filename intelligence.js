@@ -48,6 +48,7 @@ const Intelligence = (() => {
       unknown(writer.roster) && "missing roster",!Matching.creativeText(writer) && "missing bio"].filter(Boolean);
   }
   function init() {
+    ResearchUI.init(analyze);
     CreativeUI.init();
     byId("profile-gaps").addEventListener("click", () => {
       writerSearchInput.value = "needs:review";
@@ -78,6 +79,7 @@ const Intelligence = (() => {
   function setUser(id) {
     if (id === userId) return;
     userId = id;
+    ResearchUI.setUser(id);
     CreativeUI.clear();
     shared=[];
     enrichment?.stop();
@@ -111,7 +113,7 @@ const Intelligence = (() => {
       body: JSON.stringify({...fields, timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}),
     });
     const result = await response.json().catch(() => null);
-    if (!response.ok || !result) throw new Error(result?.error || "The AI service is unavailable. Try again shortly.");
+    if (!response.ok || !result) throw Object.assign(new Error(result?.error || "The AI service is unavailable. Try again shortly."),{status:response.status});
     return result;
   }
 
@@ -322,6 +324,7 @@ const Intelligence = (() => {
       shared=next;
       renderSaved();
     }
+    ResearchUI.sync(rows);
     enrichment?.update(rows);
   }
   async function writeShared(record,next) {

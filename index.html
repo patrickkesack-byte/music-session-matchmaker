@@ -197,6 +197,7 @@
             </div>
             </div>
 
+            <label class="visitor-switch"><input type="checkbox" id="visitor-lookup" checked /> Look up visiting artists outside the roster <small>One web search per new name · cached 30 days</small></label>
             <div class="form-actions">
               <button type="submit">Search</button>
               <button id="refresh-session-brief" type="button" class="ghost">Clear brief</button>
@@ -239,6 +240,23 @@
         <div class="card">
           <input id="writer-search" class="prompt-input" type="text" placeholder="search for names, vibes, genres, roles etc..." />
           <p id="songwriter-status" class="status"></p>
+          <section id="web-coverage" hidden aria-label="Public research">
+            <strong>Artist research</strong>
+            <p id="web-totals" class="hint"></p>
+            <progress id="web-meter" aria-label="Roster research progress"></progress>
+            <div class="dna-actions">
+              <button type="button" id="web-start" class="mini-btn">Research missing profiles</button>
+              <button type="button" id="web-review" class="mini-btn ghost">Check identities</button>
+              <button type="button" id="web-gaps" class="mini-btn ghost">Unresolved</button>
+              <button type="button" id="web-retry" class="mini-btn ghost" hidden>Retry failures</button>
+              <button type="button" id="web-refresh" class="mini-btn ghost" hidden>Refresh due</button>
+            </div>
+            <p id="web-status" class="hint" role="status"></p>
+            <details><summary>How research works</summary>
+              <p class="hint">One billable OpenAI web search per writer using only a public name and standard roles. Keep this tab open while running. A pause lets active searches finish. Completed profiles are shared. Check identities before using uncertain findings. Confirm credits separately. Research becomes due after 90 days. Team research is kept until you replace it.</p>
+              <label class="visitor-switch"><input id="web-auto" type="checkbox"/> Automatically check due profiles on this device while signed in. Each refresh uses paid searches.</label>
+            </details>
+          </section>
           <div id="ai-coverage" hidden>
           <div class="review-tools">
             <span id="ai-progress" class="hint" role="status"></span>
@@ -578,6 +596,8 @@
     <script src="https://unpkg.com/ical.js/dist/ical.min.js"></script>
     <script src="./matching.js"></script>
     <script src="./creative.js"></script>
+    <script src="./research.js"></script>
+    <script src="./research-ui.js"></script>
     <script src="./creative-ui.js"></script>
     <script src="./studio.js"></script>
     <script src="./workshop.js"></script>

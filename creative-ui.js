@@ -23,7 +23,7 @@ const CreativeUI = (() => {
     return a;
   }
   function showSources(parent,research) {
-    parent.append(el("h4","","Public sources · reviewed "+research.date));
+    parent.append(el("h4","",(research.auto?"Web findings · ":"Public sources · reviewed ")+research.date));
     for (const s of research.sources) {
       const row=el("div","dna-source-row");
       if (s.project) row.append(el("strong","",s.project+" · "));
@@ -51,15 +51,16 @@ const CreativeUI = (() => {
       pairingPromptInput.focus();
     },true));
     dialog.append(projects);
-    if (profile.solo) {
+    if (profile.solo && !writer.visitor) {
       const tags=(writer.tags||[]).filter(t=>!writer.roles?.includes(t) && t!==writer.location);
       const ai=Matching.aiItems(writer).filter(t=>t.kind!=="role");
       dialog.append(el("h4","","Roster profile"),el("p","",writer.bio || "Bio pending"));
       if (tags.length) dialog.append(hint("Profile tags · "+tags.join(" · ")));
       if (ai.length) dialog.append(hint("AI suggestions · "+ai.map(t=>t.value).join(" · ")));
     }
-    if (profile.rows.length) showSources(dialog,{date:writer.artistResearch.date,sources:profile.rows});
+    if (profile.rows.length) showSources(dialog,{date:writer.artistResearch?.date||writer.webResearch?.date,auto:writer.visitor||!Research.manual(writer),sources:profile.rows});
     else dialog.append(hint("No public research on file."));
+    if (!writer.visitor && profile.solo) ResearchUI.review(dialog,writer,showSources);
     const connections=Creative.connections(profile,writers,history);
     dialog.append(el("h4","","Roster connections · "+connections.length));
     if (!connections.length) dialog.append(hint("No links found in the available records. Confirm past work directly."));
@@ -81,7 +82,7 @@ const CreativeUI = (() => {
     dialog.scrollTop=0;
     head.querySelector("button").focus();
   }
-  const dna=(writer,history)=>button(Creative.sources(writer).length?"Artist DNA · Sourced":"Artist DNA",()=>showProfile(writer,history()));
+  const dna=(writer,history)=>button(Research.status(writer)==="review"?"Artist DNA · Review":Creative.sources(writer).length?"Artist DNA · Sourced":"Artist DNA",()=>showProfile(writer,history()));
   function board(parent,current,revise,history,votes,forget) {
     const {session,focus}=current;
     const box=el("div","dna-board");
@@ -97,6 +98,7 @@ const CreativeUI = (() => {
         el("span","hint",focus.traits.slice(0,4).join(" · ")),
         button("Remove artist",()=>update({focus:null,direction:"brief"},"Removed artist")));
       box.append(heading);
+      if (focus.w.visitor) box.append(hint("Visiting artist · Open the name above to check public sources. Use Remove artist if the identity is wrong."));
     } else {
       const picker=el("details","dna-picker");
       picker.append(el("summary","","Add a session artist"));
@@ -114,6 +116,7 @@ const CreativeUI = (() => {
       picker.append(input);
       box.append(picker);
     }
+    if (!focus) ResearchUI.addVisitor(box,update,session);
     for (const [value,d] of Object.entries(Creative.directions)) {
       if (value==="fresh"&&!focus) continue;
       const b=button(d.label,()=>update({direction:value},"Direction · "+d.label));

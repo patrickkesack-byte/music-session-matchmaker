@@ -1012,11 +1012,23 @@ const queueRemoteSongwriterPush = (songwriters) => {
   }, 220);
 };
 
+// A large sourced directory can exceed the browser quota. Keep the current
+// authenticated snapshot available in memory if the on-device cache is full.
+let liveRosterJson=null;
+const rosterJson=()=>liveRosterJson ?? localStorage.getItem(STORAGE_KEYS.songwriters);
 const saveSongwriters = (songwriters, options = {}) => {
   const normalized = (songwriters || []).map(normalizeSongwriterRecord);
   const previous = !options.skipSupabase && canUseSupabase()
-    ? JSON.parse(localStorage.getItem(STORAGE_KEYS.songwriters) || "[]") : [];
-  localStorage.setItem(STORAGE_KEYS.songwriters, JSON.stringify(normalized));
+    ? JSON.parse(rosterJson() || "[]") : [];
+  const snapshot=JSON.stringify(normalized);
+  try {
+    localStorage.setItem(STORAGE_KEYS.songwriters,snapshot);
+    liveRosterJson=null;
+  } catch(error) {
+    if (!canUseSupabase() || error.name!=="QuotaExceededError") throw error;
+    liveRosterJson=snapshot;
+    localStorage.removeItem(STORAGE_KEYS.songwriters);
+  }
   writerCalendarEventsCache.clear();
   if (!options.skipSupabase) {
     queueSupabaseSongwriterPush(normalized, previous);
@@ -1027,7 +1039,7 @@ const saveSongwriters = (songwriters, options = {}) => {
 };
 
 const loadSongwriters = () => {
-  const raw = localStorage.getItem(STORAGE_KEYS.songwriters);
+  const raw = rosterJson();
   const list = raw ? JSON.parse(raw) : [];
   let changed = false;
 
@@ -3364,6 +3376,8 @@ const switchView = (viewKey) => {
 
 const matchesSearch = (writer, query) => {
   if (!query) return true;
+  if (query === "research:review") return Research.status(writer)==="review";
+  if (query === "research:gaps") return ["failed","missing","invalid","interrupted","dismissed"].includes(Research.status(writer));
   if (query === "has:research") return Creative.sources(writer).length > 0;
   if (query === "needs:review") return Intelligence.gaps(writer).length > 0;
   if (query === "needs:bio") return !Matching.creativeText(writer);
@@ -5116,10 +5130,13 @@ sessionForm.addEventListener("submit", async (event) => {
   if (submit.disabled) return;
   submit.disabled = true;
   sessionStatus.textContent = "Reading the brief…";
-  let parsed;
+  let parsed,artistContext;
   const userId = supabaseUser?.id;
   try {
     parsed = await Intelligence.analyze({ prompt: pairingPrompt });
+    if (pairingPromptInput.value.trim()===pairingPrompt && userId===supabaseUser?.id) {
+      artistContext=await ResearchUI.context(pairingPrompt,parsed,loadSongwriters());
+    }
   } catch (error) {
     sessionStatus.textContent = error.message || "Could not read the brief.";
     return;
@@ -5142,7 +5159,7 @@ sessionForm.addEventListener("submit", async (event) => {
     return;
   }
   const session = {
-    id: crypto.randomUUID(), plan, focus: Creative.detect(pairingPrompt, loadSongwriters()),
+    id: crypto.randomUUID(), plan, ...artistContext,
     title: parsed.brief || pairingPrompt, briefText: parsed.brief || pairingPrompt,
     promptText: pairingPrompt, location: parsed.location || "anywhere",
     seeking: unique(plan.slots.map(slot => slot.role)),

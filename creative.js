@@ -14,7 +14,9 @@ const Creative = ((M) => {
     } catch { return ""; }
   }
   function sources(w) {
-    const research=w?.artistResearch;
+    const automatic=w?.webResearch;
+    const research=w?.artistResearch && sameName(w.artistResearch.name,w.name) ? w.artistResearch :
+      ["ready","accepted"].includes(automatic?.status) ? automatic : null;
     if (!research || !sameName(research.name,w.name) || !Array.isArray(research.sources)) return [];
     return research.sources.filter(s=>s && safeUrl(s.url) && typeof s.fact==="string" &&
       typeof s.project==="string" && [s.terms,s.links].every(a=>Array.isArray(a) && a.every(v=>typeof v==="string")));
@@ -120,7 +122,8 @@ const Creative = ((M) => {
   }
   function rank(session,writers,locationMatches,feedback=[],rooms=[]) {
     const researched=session.useResearch!==false;
-    const artist=writers.find(w=>w.id===session.focus?.id);
+    const f=session.focus;
+    const artist=f?.external ? {name:f.label,id:f.id,roles:[],tags:[],visitor:true,artistResearch:f.research} : writers.find(w=>w.id===f?.id);
     const focus=artist && project(artist,session.focus.label,researched);
     const direction=directions[session.direction]||directions.brief;
     const memory=focus?.solo ? M.memory(rooms) : new Map();
@@ -150,8 +153,8 @@ const Creative = ((M) => {
         if (e.prior && !penalized) e.score-=22;
         if (!fresh && past) { e.score+=Math.min(6,past); e.historyFit=true; }
         if (fresh && !link?.direct && !prior) e.unconfirmed=true;
-        const fit=s.preferBeyondDance ? null : first(focus.traits.slice(0,10));
-        if (fit) { e.score+=Math.round(5*fit.weight); reason("Shares "+fit.reason+" with "+focus.label); }
+        const fit=s.preferBeyondDance || direction===directions.leftfield ? null : first(focus.traits.slice(0,10));
+        if (fit) { e.score+=Math.round((artist.visitor?9:5)*fit.weight); reason("Shares "+fit.reason+" with "+focus.label); }
         const breadth=s.preferBeyondDance && M.outsideDance(e.profile)[0];
         if (breadth && focus.traits.length) {
           reason("Try "+breadth.label+" against "+focus.label+"’s "+focus.traits[0]+" sound");
@@ -159,7 +162,11 @@ const Creative = ((M) => {
       }
       if (direction.terms) {
         const match=first(direction.terms);
-        if (match) { e.score+=Math.round(10*match.weight); reason(direction.label+" · "+match.reason); }
+        if (match) {
+          e.score+=Math.round(10*match.weight);
+          reason(direction.label+" · "+match.reason);
+          if(direction===directions.leftfield && focus?.traits.length) reason("Try this with "+focus.label+"’s "+focus.traits[0]+" sound");
+        }
       }
       e.feedbackKey=JSON.stringify([w.id,bySlot.get(s)]);
       e.feedback=votes.get(e.feedbackKey);
