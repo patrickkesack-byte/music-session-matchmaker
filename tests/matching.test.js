@@ -46,6 +46,14 @@ test("references reward evidence without excluding candidates, distinct from col
   assert.deepEqual(M.ids(rank(plan,pool).all),["B","A"]);
 });
 
+test("a single producer request cannot grow into an unsolicited room", () => {
+  const slots = ["producer","topliner"].map(role => ({role,credits:[["kim petras"]]}));
+  const plan = M.ground("LA producer who worked with Kim Petras",{slots});
+  assert.deepEqual(plan.slots.map(s=>s.role),["producer"]);
+  assert.deepEqual(plan.slots[0].credits,[["kim petras"]]);
+  assert.equal(M.ground("Producer and a soulful topliner in LA, include one of our writers",{slots}).slots.length,2);
+});
+
 test("specialty tags and roles work without substring matches", () => {
   const plan = M.ground("LA multi-instrumentalist producer",{slots:[{role:"multi-instrumentalist"}]});
   const pool = [p("A",["multi-instrumentalist"]),p("B",[],{roles:["producer","multi-instrumentalist"]}),t("C",["multi-instrumentalist"])];

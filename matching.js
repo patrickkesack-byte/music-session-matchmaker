@@ -29,6 +29,26 @@ const Matching = (() => {
     return { slots, rosters: list(parsed.rosters), excludedRosters: list(parsed.excludedRosters), minPublished };
   }
 
+  // Publishership is a condition on the room. References and earlier collaborators
+  // are not extra people being requested for this session.
+  function explicitRoles(prompt) {
+    const request = prompt
+      .replace(/\b(?:our|published|in house) writers?\b/g,"")
+      .replace(/\bmulti instrumentalist (producers?)\b/g,"$1")
+      .replace(/\b(?:producer|artist) references?\b/g,"");
+    const cues = {
+      producer: /\b(?:producers?|beat ?makers?|production)\b/,
+      topliner: /\b(?:top ?liners?|top ?lines?|toplining|melody writers?)\b/,
+      artist: /\bartists?\b/,
+      "co-writer": /\b(?:writers?|songwriters?|lyricists?|co ?writers?)\b/,
+      singer: /\b(?:singers?|vocals?)\b/,
+      rapper: /\brappers?\b/,
+      "spoken-word": /\bspoken word\b/,
+      "multi-instrumentalist": /\bmulti instrumentalists?\b/,
+    };
+    return roles.filter(role => cues[role].test(request));
+  }
+
   // Enforce literal constraints after parsing. A style analogy may add preferences,
   // but cannot invent a genre requirement, past collaboration or extra seat.
   function ground(text, parsed) {
@@ -38,6 +58,11 @@ const Matching = (() => {
     const multiProducer = /\bmulti instrumentalist producers?\b|\bproducers? (?:who (?:is|are) (?:a )?)?multi instrumentalists?\b/.test(prompt);
     if (multiProducer) {
       for (const slot of result.slots) if (slot.role === "multi-instrumentalist") slot.role = "producer";
+    }
+    const requested = explicitRoles(prompt);
+    if (requested.length === 1 && !/\b(?:full room|build a room|pair (?:me |them )?with|another person|someone (?:to|who)|plus someone|also need)\b/.test(prompt)) {
+      const matching = result.slots.filter(s => s.role === requested[0]);
+      if (matching.length) result.slots = matching;
     }
     const genericPublished = /\b(?:our|published|in house) writers?\b/.test(prompt);
     const count = new Map();
