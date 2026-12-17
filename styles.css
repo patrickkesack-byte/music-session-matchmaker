@@ -1254,13 +1254,12 @@ textarea {
 }
 
 /* Pairing results and profile review */
-.brief-examples, .room-actions, .saved-room, .room-tabs {
+.room-actions, .saved-room, .room-tabs {
   display: flex;
   gap: .5rem;
   flex-wrap: wrap;
 }
-.brief-examples { margin-top: .6rem; }
-.brief-examples button, .saved-room button:first-child {
+.saved-room button:first-child {
   text-align: left;
   font-weight: 500;
   font-size: .77rem;

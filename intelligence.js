@@ -68,12 +68,6 @@ const Intelligence = (() => {
       if (event.key === pauseKey()) enrichment?.pause(event.newValue === "true");
     });
     byId("review-matches").addEventListener("click", reviewBatch);
-    document.querySelectorAll(".brief-examples button").forEach(btn => {
-      btn.addEventListener("click", () => {
-        pairingPromptInput.value = btn.textContent;
-        pairingPromptInput.focus();
-      });
-    });
   }
 
   function setUser(id) {
