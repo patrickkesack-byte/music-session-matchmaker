@@ -124,7 +124,7 @@ const Creative = ((M) => {
     }
     return result.sort((a,b)=>b.past.length-a.past.length || Number(!!b.link?.direct)-Number(!!a.link?.direct));
   }
-  function rank(session,writers,locationMatches,feedback=[],rooms=[]) {
+  function rank(session,writers,locationMatches,feedback=[],rooms=[],profiles) {
     const researched=session.useResearch!==false;
     const f=session.focus;
     const artist=f?.external ? {name:f.label,id:f.id,roles:[],tags:[],visitor:true,artistResearch:f.research} : writers.find(w=>w.id===f?.id);
@@ -190,7 +190,7 @@ const Creative = ((M) => {
       e.feedback=votes.get(e.feedbackKey);
       if (Object.hasOwn(marks,e.feedback)) e.score+=marks[e.feedback];
     }
-    return {...M.rank(session,writers,locationMatches,{artistId:artist?.id,traits:w=>researched?unique(sources(w).flatMap(s=>s.terms.map(norm))):[],adjust}),focus};
+    return {...M.rank(session,writers,locationMatches,{artistId:artist?.id,profiles,traits:w=>researched?unique(sources(w).flatMap(s=>s.terms.map(norm))):[],adjust}),focus};
   }
   return {sources,preview,save,safeUrl,searchText,projects,detect,project,connections,rank,directions,marks};
 })(typeof module!=="undefined" ? require("./matching") : Matching);

@@ -440,6 +440,8 @@ const Intelligence = (() => {
     }
     const count=fn=>writers.filter(fn).length;
     const profiles=writers.map(Matching.profile);
+    // Reuse parsed bios for this snapshot only. Each ranking gets its own research fields.
+    const snapshot=new Map(profiles.map(p=>[p.writer,p]));
     const rooms=history(), memory=Matching.memory(rooms), feedback=votes();
     const line=text=>output.append(node("p","hint",text));
     const missing=count(w=>!Matching.hasBio(w));
@@ -469,7 +471,7 @@ const Intelligence = (() => {
     let changed=0, violations=0;
     for (const [label,location,...slots] of checks) {
       const plan=Matching.plan({slots,minPublished:slots.length>1?1:0});
-      const run=useResearch=>Creative.rank({plan,location,useResearch},writers,writerMatchesSessionLocation,feedback,rooms).lists;
+      const run=useResearch=>Creative.rank({plan,location,useResearch},writers,writerMatchesSessionLocation,feedback,rooms,snapshot).lists;
       const lists=run(true), baseline=run(false);
       const room=Matching.propose(lists,plan,0,[],[],memory);
       const detail=node("details");
@@ -485,7 +487,7 @@ const Intelligence = (() => {
         const leaders=list.slice(0,5);
         const ties=list.filter(e=>e.score===list[0].score).length;
         const preference=plan.slots[i].preferred[0];
-        const hits=preference && leaders.filter(e=>e.covered.includes(preference)).length;
+        const hits=preference && leaders.filter(e=>!e.unconfirmed.includes(preference)).length;
         if (leaders.length && (ties>1 || preference)) {
           const note=[ties>1 && ties+" tied for first",preference && hits+"/"+leaders.length+" show "+preference].filter(Boolean).join(" · ");
           summary.textContent+=" · "+note;
@@ -757,6 +759,9 @@ const Intelligence = (() => {
     if (hasCalendar) filters.append(button("Check visible calendars", () => checkAvailability(candidates)));
     sessionsList.append(filters);
     const task = session.plan.slots[slot];
+    const unsupported=task.preferred.filter(term=>list.length && list.every(e=>e.unconfirmed.includes(term)));
+    if (unsupported.length) sessionsList.append(node("p","hint",
+      "No eligible profile shows evidence for "+unsupported.join(", ")+". Confirm this with the writer before booking."));
     if (task.role === "rapper" && !task.performerOnly) {
       sessionsList.append(node("p","hint","Includes rap performers and writers with hip-hop experience who sing or topline. Check the notes for vocal delivery. Use Edit filters to require rap performance."));
     }
@@ -766,6 +771,8 @@ const Intelligence = (() => {
       const availability = state.availability.get(entry.writer.id) || {status:"unavailable-access",summary:availabilityText(entry.writer)};
       const card=buildCandidateNode(entry,index,new Map([[entry.writer.id,availability]]));
       const item=card.querySelector(".candidate-item");
+      const gaps=entry.unconfirmed.filter(term=>!unsupported.includes(term));
+      if (gaps.length) item.append(node("p","hint","Unconfirmed — "+gaps.join(", ")));
       item.querySelector(".candidate-top").append(pinButton(entry,slot));
       Workshop.proofs(item,entry);
       CreativeUI.candidate(item,entry,history,(e,value)=>feedback(e.feedbackKey,value,

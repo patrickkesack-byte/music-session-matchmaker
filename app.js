@@ -4457,7 +4457,8 @@ const buildCandidateNode = (entry, index, availabilityByWriterId) => {
   c.querySelector(".candidate-reason").textContent =
     `${entry.reasons} | Bio: ${entry.writer.bio || "No bio available."}`;
   if (entry.profile) {
-    c.querySelector(".candidate-score").textContent = entry.covered.length ? "Evidence found" : "Role match";
+    c.querySelector(".candidate-score").textContent = entry.missingStyle ? "Confirm style" :
+      entry.covered.length ? "Evidence found" : "Role match";
     c.querySelector(".candidate-reason").textContent = entry.reasons;
     c.querySelector(".candidate-meta").textContent = [entry.writer.location, entry.writer.roster,
       entry.writer.published && "Published"].filter(Boolean).join(" · ");

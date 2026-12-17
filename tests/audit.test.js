@@ -103,3 +103,20 @@ test("combined results retain pinned assignments even if another slot scores hig
   assert.equal(all[0].role,"producer");
   assert.ok(all[0].pinned);
 });
+
+test("audit snapshots isolate research and flag unconfirmed preferences without dropping eligible writers",()=>{
+  const w=researched(writer("A","Country writer."),["storytelling"]);
+  const profile=M.profile(w);
+  const snapshot=new Map([[w,profile]]);
+  const s=session({role:"co-writer",required:[["country"]],preferred:["storytelling"]});
+  const run=useResearch=>C.rank({...s,useResearch},[w],()=>true,[],[],snapshot).all[0];
+  const on=run(true), off=run(false);
+  assert.equal(on.missingStyle,false);
+  assert.equal(off.missingStyle,true);
+  assert.match(off.reasons,/No preference evidence/);
+  assert.deepEqual(off.unconfirmed,["storytelling"]);
+  assert.deepEqual(on.profile.research,["storytelling"]);
+  assert.deepEqual(off.profile.research,[]);
+  assert.equal(profile.research,undefined);
+  assert.equal(on.score,rank(s.plan.slots[0],[w])[0].score);
+});

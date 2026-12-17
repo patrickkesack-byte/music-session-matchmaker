@@ -696,6 +696,7 @@ const Matching = (() => {
     }
     let earned = 0;
     const preferences=unique([...s.preferred,...(s.sound || [])]);
+    const unconfirmed=[];
     const possible = s.references.length + preferences.length + (s.preferBeyondDance ? 2 : 0);
     if (s.preferBeyondDance) {
       const hits = outsideDance(p);
@@ -723,7 +724,10 @@ const Matching = (() => {
     }
     for (const term of preferences) {
       const match=soundMatch(p,term);
-      if (!match) continue;
+      if (!match) {
+        unconfirmed.push(term);
+        continue;
+      }
       cite(match.fact);
       earned += match.weight;
       reasons.push(match.reason);
@@ -754,14 +758,16 @@ const Matching = (() => {
     const confirmedCredit=proofs.some(proof=>proof.reviewed);
     const score = Math.max(0,Math.round(base + (confirmedCredit ? 3 : 0) + strengths.length * 2 + (possible ? 50 * earned / possible : 50) - penalty));
     const role = rap ? (writer.roles || []).filter(r=>r!=="rapper" && r!=="artist").join(", ") || "Vocal fit" : roleLabel(s);
-    return { writer, score, profile: p, role: s.role, covered, proofs, facts, pinned:s.pin===writer.id, reasons: [role, ...unique(reasons),
-      possible && !earned && !s.preferBeyondDance ? "No preference evidence" : ""].filter(Boolean).join(" · ") };
+    const missingStyle=possible>0 && !earned;
+    const gap=missingStyle && !s.preferBeyondDance ? "No preference evidence" : "";
+    return { writer, score, profile:p, role:s.role, covered, proofs, facts, missingStyle, unconfirmed,
+      pinned:s.pin===writer.id, reasons:[role,...unique(reasons),gap].filter(Boolean).join(" · ") };
   }
 
   function rank(session, writers, locationMatches, options = {}) {
     const {slots, rosters, excludedRosters} = session.plan;
     const pool = writers.filter(w => (!options.artistId || w.id !== options.artistId) && (!session.publishedOnly || w.published) && locationMatches(w, session.location))
-      .map(profile).filter(p => {
+      .map(w=>options.profiles?.has(w) ? {...options.profiles.get(w)} : profile(w)).filter(p => {
         p.research = options.traits?.(p.writer) || [];
         const matches = roster => has(p.roster, norm(roster));
         return (!rosters.length || rosters.some(matches)) && !excludedRosters.some(matches);
