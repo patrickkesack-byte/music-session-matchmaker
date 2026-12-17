@@ -130,6 +130,8 @@ module.exports = async function handler(req, res) {
     if (research) {
       try { return res.status(200).json(await Search.lookup(text,req.body.roles,apiKey)); }
       catch (error) {
+        if ([400,401,403,404].includes(error.status)) return res.status(503).json({error:"Research provider rejected the configuration."});
+        if(error.name==="TimeoutError") return res.status(504).json({error:"Search timeout. No further searches started."});
         return error.status===429 ? res.status(429).json({error:"Research rate limit reached. Wait before resuming."}) :
           res.status(502).json({error:"Web research unavailable or incomplete. No new findings were applied."});
       }

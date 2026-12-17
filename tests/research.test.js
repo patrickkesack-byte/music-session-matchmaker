@@ -93,3 +93,13 @@ test("the endpoint authenticates, bounds paid searches and never forwards other 
   assert.equal(responses.length,1);assert.equal(responses[0].max_tool_calls,1);
   assert.deepEqual(JSON.parse(responses[0].input),{name,roles:["producer"]});
 });
+test("isolated provider errors do not interrupt other writers",async()=>{
+  const calls=new Set();
+  const summary=await R.run(Array.from({length:31},(_,i)=>i),async i=>{
+    calls.add(i);
+    if(i%5===0) throw Error("incomplete");
+  },()=>false,()=>{});
+  assert.equal(summary.errors,7);
+  assert.equal(calls.size,31);
+  assert.equal(summary.reason,"");
+});

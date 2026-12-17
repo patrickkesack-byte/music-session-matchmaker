@@ -89,16 +89,17 @@ const Research = ((M,C)=>{
     return changes.webResearch.status;
   }
   async function run(tasks,process,stop,progress) {
-    let index=0,done=0,errors=0,conflicts=0,reason="";
+    let index=0,done=0,errors=0,consecutive=0,conflicts=0,reason="";
     async function worker() {
       while(!reason && !stop() && index<tasks.length) {
         const row=tasks[index++];
         try {
           const state=await process(row);
           if(["skipped","interrupted"].includes(state)) conflicts++;
+          else consecutive=0;
         } catch(err) {
           errors++;
-          if(err.status===429 || err.status===401 || errors>=3) reason=err.message;
+          if(++consecutive>=4 || [401,429,503].includes(err.status)) reason=err.message;
         }
         progress({done:++done,total:tasks.length,errors,conflicts,reason});
       }
@@ -107,7 +108,7 @@ const Research = ((M,C)=>{
     if(tasks.length && !stop()) {
       const first=tasks[index++];
       try { if(["skipped","interrupted"].includes(await process(first))) conflicts++; }
-      catch(err) { errors++; reason=err.message; }
+      catch(err) { errors++; consecutive++; if([401,429,503].includes(err.status)) reason=err.message; }
       progress({done:++done,total:tasks.length,errors,conflicts,reason});
     }
     if(!reason) await Promise.all(Array.from({length:7},worker));

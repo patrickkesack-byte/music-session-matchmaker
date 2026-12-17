@@ -153,8 +153,14 @@ const Creative = ((M) => {
         if (e.prior && !penalized) e.score-=22;
         if (!fresh && past) { e.score+=Math.min(6,past); e.historyFit=true; }
         if (fresh && !link?.direct && !prior) e.unconfirmed=true;
-        const fit=s.preferBeyondDance || direction===directions.leftfield ? null : first(focus.traits.slice(0,10));
-        if (fit) { e.score+=Math.round((artist.visitor?9:5)*fit.weight); reason("Shares "+fit.reason+" with "+focus.label); }
+        const fit=s.preferBeyondDance ? null : first(focus.traits.slice(0,10));
+        if (fit) {
+          // A small common thread can anchor an unexpected pairing, but cannot
+          // outweigh the contrasting direction the team explicitly requested.
+          const weight=direction===directions.leftfield?3:artist.visitor?9:5;
+          e.score+=Math.round(weight*fit.weight);
+          reason("Shares "+fit.reason+" with "+focus.label);
+        }
         const breadth=s.preferBeyondDance && M.outsideDance(e.profile)[0];
         if (breadth && focus.traits.length) {
           reason("Try "+breadth.label+" against "+focus.label+"’s "+focus.traits[0]+" sound");
@@ -165,7 +171,10 @@ const Creative = ((M) => {
         if (match) {
           e.score+=Math.round(10*match.weight);
           reason(direction.label+" · "+match.reason);
-          if(direction===directions.leftfield && focus?.traits.length) reason("Try this with "+focus.label+"’s "+focus.traits[0]+" sound");
+          if(direction===directions.leftfield && focus?.traits.length) {
+            const contrast=focus.traits.find(t=>!match.reason.toLowerCase().includes(t.toLowerCase()));
+            if(contrast) reason("Try this with "+focus.label+"’s "+contrast+" sound");
+          }
         }
       }
       e.feedbackKey=JSON.stringify([w.id,bySlot.get(s)]);
