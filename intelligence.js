@@ -50,6 +50,7 @@ const Intelligence = (() => {
   function init() {
     ResearchUI.init(analyze);
     CreativeUI.init();
+    byId("run-audit").addEventListener("click",runAudit);
     byId("profile-gaps").addEventListener("click", () => {
       writerSearchInput.value = "needs:review";
       writerSearchInput.dispatchEvent(new Event("input"));
@@ -73,6 +74,7 @@ const Intelligence = (() => {
   function setUser(id) {
     if (id === userId) return;
     userId = id;
+    byId("audit-results").replaceChildren();
     ResearchUI.setUser(id);
     CreativeUI.clear();
     shared=[];
@@ -424,6 +426,75 @@ const Intelligence = (() => {
   }
   function rank(session,writers) {
     return Creative.rank(session,writers,writerMatchesSessionLocation,votes(),history());
+  }
+
+  // Fixed inputs isolate ranking from changes in the AI interpretation of a brief.
+  // Use the same live profiles, eligibility rules, feedback and room logic as Pairing.
+  function runAudit() {
+    const output=byId("audit-results");
+    output.replaceChildren();
+    const writers=loadSongwriters();
+    if (!userId || !lastSupabaseSyncMs || !writers.length) {
+      output.textContent="Wait for roster sync and try again.";
+      return;
+    }
+    const count=fn=>writers.filter(fn).length;
+    const profiles=writers.map(Matching.profile);
+    const rooms=history(), memory=Matching.memory(rooms), feedback=votes();
+    const line=text=>output.append(node("p","hint",text));
+    const missing=count(w=>/^(?:tbd|n a|unknown|not provided|bio pending update|pending|none)?$/.test(Matching.norm(w.bio)));
+    const synced=new Date(lastSupabaseSyncMs).toLocaleString();
+    line(writers.length+" profiles · Last sync "+synced+" · "+missing+" missing or placeholder bios · "+
+      count(w=>gaps(w).some(t=>t.startsWith("bio mentions")))+" possible city conflicts");
+    line(profiles.filter(p=>p.bio.roles.length).length+" with roles in bios · "+
+      profiles.filter(p=>p.bio.genres.length).length+" with genres in bios · "+
+      profiles.filter(p=>p.evidence.length).length+" with listed credits or collaborators");
+    line(count(w=>Matching.isCurrent(w))+" current AI profiles · "+count(w=>Creative.sources(w).length)+
+      " with active research · "+count(w=>Research.status(w)==="review")+" awaiting review · "+
+      count(w=>Research.status(w)==="due")+" due for refresh");
+    line(memory.size+" pairs with positive session history · "+feedback.length+" private ratings on this device");
+    const checks=[
+      ["Pop writer with hooks","LA",{role:"co-writer",required:[["pop"]],preferred:["hooks"]}],
+      ["R&B topliner","LA",{role:"topliner",required:[["r&b"]]}],
+      ["Vocals beyond dance","LA",{role:"singer",preferBeyondDance:true}],
+      ["Hip-hop vocals","LA",{role:"rapper"}],
+      ["Country writer with storytelling","Nashville",{role:"co-writer",required:[["country"]],preferred:["storytelling"]}],
+      ["House producer","London",{role:"producer",required:[["house"]]}],
+      ["Producer with a Kim Petras credit","LA",{role:"producer",credits:[["Kim Petras"]]}],
+      ["Intimate indie vocalist","Anywhere",{role:"singer",required:[["indie"]],preferred:["intimate"]}],
+      ["House or techno producer + soulful topliner, one published","LA",
+        {role:"producer",required:[["house","techno"]]},{role:"topliner",preferred:["soulful"]}],
+    ];
+    let changed=0, violations=0;
+    for (const [label,location,...slots] of checks) {
+      const plan=Matching.plan({slots,minPublished:slots.length>1?1:0});
+      const run=useResearch=>Creative.rank({plan,location,useResearch},writers,writerMatchesSessionLocation,feedback,rooms).lists;
+      const lists=run(true), baseline=run(false);
+      const room=Matching.propose(lists,plan,0,[],[],memory);
+      const detail=node("details");
+      const summary=node("summary","",label+" · "+location+" · "+lists.map(l=>l.length).join(" / ")+" eligible");
+      if (slots.length>1) summary.textContent+=room?" · Room found":" · No complete room";
+      if (room && !Matching.valid(room.members,plan)) violations++;
+      detail.append(summary);
+      if (room) detail.append(node("p","hint",room.members.map(e=>e.writer.name).join(" + ")));
+      lists.forEach((list,i)=>{
+        const ids=Matching.ids(list), base=Matching.ids(baseline[i]);
+        if (!same(ids.slice(0,5),base.slice(0,5))) changed++;
+        if (!same(ids.sort(),base.sort())) violations++;
+        const leaders=list.slice(0,5);
+        const ties=list.filter(e=>e.score===list[0].score).length;
+        const preference=plan.slots[i].preferred[0];
+        const hits=preference && leaders.filter(e=>e.covered.includes(preference)).length;
+        if (leaders.length && (ties>1 || preference)) {
+          const note=[ties>1 && ties+" tied for first",preference && hits+"/"+leaders.length+" show "+preference].filter(Boolean).join(" · ");
+          summary.textContent+=" · "+note;
+        }
+        for (const e of leaders) detail.append(node("p","hint",e.writer.name+" · "+e.reasons));
+      });
+      output.append(detail);
+    }
+    line("Saved research changed "+changed+" of "+checks.reduce((n,c)=>n+c.length-2,0)+
+      " top-five lists · "+violations+" eligibility or room rule violations checked against the same roster without research");
   }
   function feedback(key,value,label) {
     if (!userId || !state) return;
