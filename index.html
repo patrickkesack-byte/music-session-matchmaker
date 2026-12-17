@@ -71,7 +71,7 @@
                 id="ai-pairing-prompt"
                 class="prompt-input"
                 required
-                placeholder="what are you looking for?"
+                aria-label="Describe a session" maxlength="5000" placeholder="Describe the sound, who you need and where…"
               />
             </label>
 
@@ -198,12 +198,21 @@
               <button type="submit">Search</button>
               <button id="refresh-session-brief" type="button" class="ghost">Refresh</button>
             </div>
-            <p id="session-status" class="status"></p>
+            <p id="session-status" class="status" role="status"></p>
+            <div class="brief-examples">
+              <button type="button" class="ghost mini-btn">LA producer who worked with Kim Petras</button>
+              <button type="button" class="ghost mini-btn">House or techno producer and a soulful topliner in LA, include one of our writers</button>
+            </div>
           </form>
         </div>
 
+        <details id="saved-rooms" class="card hidden">
+          <summary>Saved rooms on this device</summary>
+          <div id="saved-rooms-list"></div>
+        </details>
         <div id="pairing-results-card" class="card hidden">
           <h2>Pairing Results</h2>
+          <div id="room-board"></div>
           <div class="form-actions">
             <button id="generate-report" type="button" class="ghost" disabled>Generate Report</button>
             <button id="refresh-pairing" type="button" class="ghost">Refresh</button>
@@ -323,6 +332,10 @@
           </div>
 
           <div id="songwriter-section-list" class="songwriter-section-panel hidden">
+            <div class="review-tools">
+              <button type="button" id="review-matches" class="mini-btn ghost">Suggest profile updates</button>
+              <span class="hint" id="review-progress" role="status"></span>
+            </div>
             <div id="songwriter-list" class="songwriter-list"></div>
           </div>
         </div>
@@ -452,6 +465,10 @@
           <p class="songwriter-tags"></p>
           <p class="songwriter-bio"></p>
           <p class="songwriter-notes"></p>
+          <details class="profile-insights">
+            <summary>Credits &amp; AI suggestions</summary>
+            <div class="profile-review"></div>
+          </details>
         </div>
         <div class="inline-editor hidden">
           <label>
@@ -533,6 +550,8 @@
     <script src="https://accounts.google.com/gsi/client"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="https://unpkg.com/ical.js/dist/ical.min.js"></script>
+    <script src="./matching.js"></script>
+    <script src="./intelligence.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

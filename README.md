@@ -1,31 +1,28 @@
 # Session Matchmaker
 
-A lightweight MVP web app for music publishers to run session pairings and manage a tag-based songwriter roster.
+SESSIONS helps a publishing team find collaborators, build writing rooms, and review songwriter profiles.
 
-## What it does
+## Pairing
 
-- Supports AI prompt-first pairing via OpenAI (`/api/ai-pairing`) to extract roles/date/location/scope from one natural-language input
-- Maintains songwriter profiles with required bio, location, and contacts
-- Supports optional calendar linkage per songwriter:
-  - `calendar_provider` = `google` or `icloud`
-  - `calendar_id` = Google Calendar ID or iCloud ICS URL
-- Supports `preferred_contact` (`email` or `text`) per songwriter
-- Supports `published` status per songwriter
-- Lets each pairing optionally filter to `published` writers only
-- Supports schedule modes: `specific date` or `range of dates`
-- Imports songwriter CSV rows into the app database
-- Auto-extracts tags from session brief text
-- Scores and ranks songwriter fit by tag overlap
-- Stores every pairing and tracks an `Open Pairings` queue for approval workflow
-- Checks availability in `Schedule` phase (after pairing approval), not during fit pairing
-- Generates a downloadable pairing report with best options and songwriter bios
-- Supports an approval workflow into `Schedule` where outreach can be sent via preferred email/text
-- On `Mark Confirmed`, creates a Google Calendar event on the shared calendar (first Studio Calendar ID)
-- Stores data in browser `localStorage`
+Describe the people, sound, location and dates in one brief. The authenticated AI endpoint extracts up to six individual slots. Open **How the brief was read** to check the interpretation. Search again to correct it.
+
+- “House or techno producer and a soulful topliner in LA, include one of our writers” returns independent role lists and rooms that meet the published minimum.
+- “LA producer who worked with Kim Petras” looks for credit or collaborator evidence. Stylistic references influence ranking separately.
+- A room uses distinct writers. Best fit favors creative matches and listed links, Wildcard emphasizes complementary strengths across rosters, and Discovery favors eligible people outside the other rooms. These are suggestions based on roster data. Actual chemistry and availability need confirmation.
+- Swap an eligible writer, request another lineup, or save a room in this account’s current browser. Room reports reflect the current lineup. Checkboxes in the role lists build a separate shortlist report.
+- Calendar checks are on demand for published writers with linked calendars. Unlinked calendars require direct confirmation. Individual dates do not guarantee a common time.
+
+## Profile review
+
+Search Songwriters by roster or name. Open **Credits & AI suggestions** to inspect extracted credits and preview the text used for analysis. A single review sends the bio and extracted credits to OpenAI. The batch button reviews up to five profiles at a time with confirmation. Each profile uses one AI request. Unapproved suggestions stay in memory. Approving changes updates only that shared profile if its version still matches. Edit the writer to correct existing tags and roles.
+
+## Running and testing
+
+Use the Vercel project with the existing Supabase configuration and OpenAI settings below. The browser and server must use the same Supabase project. Set SUPABASE_URL and SUPABASE_ANON_KEY on the server if overriding the built-in project. Serve locally with `vercel dev` for API access. No schema migration is required. Run `node --test tests/*.test.js` for offline matching and endpoint tests.
 
 ## CSV import format
 
-Use `/Users/patrick.kesack/Downloads/AI/music-session-matchmaker/songwriter_import_template.csv`.
+Use `songwriter_import_template.csv`.
 
 Headers must be:
 
@@ -47,13 +44,6 @@ Tag format:
 - Example: `topliner|dance pop|weeknights|major label pop`
 - The app automatically appends `location` as a tag if it is not already present
 
-## Pairing logic
-
-- Required tags are auto-extracted from session brief + session location
-- No minimum fit threshold; all eligible matches are returned and ranked
-- Session option: include all writers or only `published` writers
-- Availability is checked later in `Schedule` (`Check Availability` / `Check Availability for All`)
-
 ## Google Calendar local setup
 
 - Create a Google OAuth Web Client in Google Cloud
@@ -73,5 +63,5 @@ Tag format:
 
 - In Vercel Project Settings -> Environment Variables, add:
   - `OPENAI_API_KEY` (required)
-  - `OPENAI_MODEL` (optional; default is `gpt-5`)
+  - `OPENAI_MODEL` (optional; default is `gpt-4o-mini`)
 - Redeploy after setting env vars.

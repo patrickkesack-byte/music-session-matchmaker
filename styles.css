@@ -1252,3 +1252,95 @@ textarea {
     padding: 0.2rem;
   }
 }
+
+/* Pairing results and profile review */
+.brief-examples, .room-actions, .saved-room, .room-tabs {
+  display: flex;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.brief-examples { margin-top: .6rem; }
+.brief-examples button, .saved-room button:first-child {
+  text-align: left;
+  font-weight: 500;
+  font-size: .77rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+#pairing-results-card, #saved-rooms, .view > .card { min-width: 0; }
+#room-board, .profile-review, .candidate-item { overflow-wrap: anywhere; }
+#room-board:not(:empty) { padding-bottom: .9rem; border-bottom: 1px solid var(--line); margin-bottom: .7rem; }
+.brief-heading { font-size: 1.3rem; margin: .3rem 0; letter-spacing: -.02em; }
+.brief-details, .profile-insights, .candidate-item details, #saved-rooms {
+  font-size: .8rem;
+  margin-top: .6rem;
+}
+summary { cursor: pointer; font-weight: 600; }
+summary:hover { color: #a63200; }
+.room-tabs { margin: .8rem 0; }
+.room-tab { width: auto; margin: 0; font-size: .71rem; }
+.room-tab[aria-pressed=true] { background: var(--ink); color: white; border-color: var(--ink); }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(245px,100%),1fr)); gap: .6rem; }
+.room-member {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  padding: .9rem;
+  background: var(--surface);
+}
+.room-role, .room-explanation strong {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: .68rem;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.room-role span { color: #a63200; }
+.room-member h4 { margin: .4rem 0 0; font-size: 1.1rem; }
+.room-reasons { flex: 1; margin: .35rem 0; font-size: .85rem; }
+.room-availability { color: var(--muted); margin: .55rem 0; font-size: .76rem; }
+.swap-writer { font-size: .8rem; padding: .5rem; }
+.room-explanation, .room-empty {
+  background: var(--accent-soft);
+  padding: .8rem;
+  margin: .65rem 0;
+  font-size: .85rem;
+}
+.room-explanation p { margin: .25rem 0; }
+.room-explanation small { color: #5a5148; }
+.saved-room { margin-top: .65rem; justify-content: space-between; }
+#pairing-results-card .candidate-top { justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+.candidate-top label { margin: 0; }
+.candidate-score { margin-left: auto; color: #963000; }
+.candidate-top .candidate-select { margin-top: 0; }
+.candidate-item .candidate-reason { color: var(--ink); }
+.profile-review { margin-top: .5rem; }
+.profile-credits { padding-left: 1.25rem; }
+.profile-preview { margin: .7rem 0; }
+.profile-preview p { white-space: pre-line; }
+.profile-review .hint { margin-top: .55rem; }
+.suggestion-row {
+  padding: .55rem 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 1.3rem minmax(8rem, 12rem) 1fr;
+  gap: .55rem;
+  align-items: center;
+}
+.suggestion-row input, .suggestion-row select { margin: 0; padding: .4rem; min-width: 0; }
+.suggestion-list button { margin: .6rem .35rem 0 0; }
+button:disabled, select:disabled { opacity: .55; cursor: default; }
+@media(max-width:600px) {
+  .room-tabs .room-tab { flex: 1; font-size: .64rem; padding: .65rem .3rem; }
+  .room-actions button { flex: 1 1 40%; }
+  .suggestion-row { grid-template-columns: 1.3rem 1fr; }
+  .suggestion-row div { grid-column: 2; }
+  .songwriter-head { flex-wrap: wrap; }
+  .songwriter-name { white-space: normal; flex: 1 1 100%; }
+  .songwriter-actions { margin-left: 0; }
+  .candidate-top .candidate-name { flex: 1; min-width: 6rem; }
+}
+.review-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: .65rem; }

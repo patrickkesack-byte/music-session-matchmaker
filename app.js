@@ -484,13 +484,7 @@ const deriveGenreTagsFromBio = (bio) => {
 const mergeWriterTagsWithBioGenres = (tags, bio) =>
   unique([...normalizeTagsArray(tags), ...deriveGenreTagsFromBio(bio)]);
 
-const SEEKING_OPTIONS = [
-  "topliner",
-  "artist",
-  "producer",
-  "co-writer",
-  "singer",
-];
+const SEEKING_OPTIONS = Matching.roles;
 
 const TOPLINER_SUBFILTER_OPTIONS = [
   "male singer",
@@ -669,7 +663,7 @@ const writerMatchesSessionLocation = (writer, sessionLocation) => {
   const writerMajorCity = getMajorCityCategory(writerLocationRaw);
 
   if (writerMajorCity && writerMajorCity === requestedMajorCity) return true;
-  if (writerLocationRaw.includes(requestedMajorCity)) return true;
+  if (locationAliasMatches(writerLocationRaw, requestedMajorCity)) return true;
   if (writerTags.includes(requestedMajorCity)) return true;
 
   return false;
@@ -855,6 +849,7 @@ const persistSupabaseSettingsFromUi = () => {
 
 const setAuthUi = () => {
   const loggedIn = Boolean(supabaseUser);
+  Intelligence.setUser(supabaseUser?.id);
   if (authOpenButton) authOpenButton.classList.toggle("hidden", loggedIn);
   if (authLogoutButton) authLogoutButton.classList.toggle("hidden", !loggedIn);
   if (authUserEmail) authUserEmail.textContent = loggedIn ? supabaseUser.email || "Signed in" : "";
@@ -2711,7 +2706,9 @@ const getIcloudAvailabilityForWriter = async (writer, schedule, studioCalendarId
 };
 
 const getAvailabilityForWriter = async (writer, schedule, studioCalendarIds) => {
-  return getIcloudAvailabilityForWriter(writer, schedule, studioCalendarIds);
+  return writer.calendarProvider === "google" && !isIcloudLikeCalendarUrl(writer.calendarId)
+    ? getGoogleAvailabilityForWriter(writer, schedule, studioCalendarIds)
+    : getIcloudAvailabilityForWriter(writer, schedule, studioCalendarIds);
 };
 
 const setScheduleModeUi = () => {
@@ -3119,10 +3116,10 @@ const extractPromptTimeWindow = (prompt) => {
   if (!text) return null;
 
   const rangeMatch = text.match(
-    /(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:to|-|–)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)/
+    /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|-|–)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)/
   );
   if (rangeMatch) {
-    const start = parseTimeTokenToMinutes(rangeMatch[1], rangeMatch[2], rangeMatch[3]);
+    const start = parseTimeTokenToMinutes(rangeMatch[1], rangeMatch[2], rangeMatch[3] || rangeMatch[6]);
     const end = parseTimeTokenToMinutes(rangeMatch[4], rangeMatch[5], rangeMatch[6]);
     if (start !== null && end !== null && end > start) {
       return { startMinute: start, endMinute: end, source: "prompt-range" };
@@ -3205,82 +3202,6 @@ const getSelectedProducerSubfilters = () =>
       .filter((input) => input.checked)
       .map((input) => String(input.value || "").trim().toLowerCase())
   );
-
-const parseAiPairingPrompt = async (prompt) => {
-  const response = await fetch("/api/ai-pairing", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      prompt,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Los_Angeles",
-      nowIso: new Date().toISOString(),
-    }),
-  });
-
-  let payload = null;
-  try {
-    payload = await response.json();
-  } catch (_error) {
-    payload = null;
-  }
-
-  if (!response.ok) {
-    throw new Error(payload?.error || "AI pairing parse failed.");
-  }
-
-  return payload || {};
-};
-
-const applyAiPairingParse = (prompt, parsed) => {
-  const promptNorm = normalizeTagMatchText(prompt);
-  const nextSeeking = new Set(normalizeRoles(parsed?.seeking || []));
-  const nextTopliner = new Set(normalizeToplinerSubfilters(parsed?.toplinerOptions || []));
-  const nextProducer = new Set(normalizeProducerSubfilters(parsed?.producerOptions || []));
-  const allowProducerMulti =
-    promptNorm.includes("multi instrumentalist") ||
-    promptNorm.includes("multi-instrumentalist");
-  if (!allowProducerMulti) nextProducer.clear();
-  const scheduleMode = ["anytime", "specific", "range"].includes(parsed?.scheduleMode) ? parsed.scheduleMode : "anytime";
-  const publishedScope = String(parsed?.publishedScope || "all").toLowerCase();
-
-  document.getElementById("session-title").value = String(parsed?.brief || "").trim() || prompt;
-  sessionLocationInput.value = String(parsed?.location || "").trim() || "anywhere";
-  scheduleModeInput.value = scheduleMode;
-  sessionDateSpecificInput.value = scheduleMode === "specific" ? String(parsed?.specificDate || "").slice(0, 10) : "";
-  sessionDateStartInput.value = scheduleMode === "range" ? String(parsed?.startDate || "").slice(0, 10) : "";
-  sessionDateEndInput.value = scheduleMode === "range" ? String(parsed?.endDate || "").slice(0, 10) : "";
-  setScheduleModeUi();
-
-  seekingInputs.forEach((input) => {
-    input.checked = nextSeeking.has(canonicalizeRole(input.value));
-  });
-
-  toplinerOptionInputs.forEach((input) => {
-    input.checked = nextTopliner.has(canonicalizeToplinerSubfilter(input.value));
-  });
-
-  producerOptionInputs.forEach((input) => {
-    input.checked = nextProducer.has(canonicalizeRole(input.value));
-  });
-
-  if (publishedOnlyInput && includePublishedInput) {
-    if (publishedScope === "only") {
-      publishedOnlyInput.checked = true;
-      includePublishedInput.checked = false;
-    } else if (publishedScope === "include") {
-      publishedOnlyInput.checked = false;
-      includePublishedInput.checked = true;
-    } else {
-      publishedOnlyInput.checked = false;
-      includePublishedInput.checked = false;
-    }
-  }
-
-  syncSessionSeekingPills();
-  syncToplinerOptionsUi();
-  syncProducerOptionsUi();
-  syncPublishedRosterSlotsUi();
-};
 
 const syncSessionSeekingPills = () => {
   seekingInputs.forEach((input) => {
@@ -3428,6 +3349,7 @@ const matchesSearch = (writer, query) => {
   const haystack = [
     writer.name || "",
     writer.location || "",
+    writer.roster || "",
     writer.personalContact || "",
     writer.managerContact || "",
     writer.preferredContact || "",
@@ -3476,6 +3398,7 @@ const renderSongwriters = () => {
   const filtered = songwriters
     .filter((writer) => showAllSongwriters || matchesSearch(writer, query))
     .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  Intelligence.setReviewList(filtered);
 
   if (!filtered.length) {
     songwriterList.innerHTML = "<p class='hint'>No songwriters found.</p>";
@@ -3540,6 +3463,7 @@ const renderSongwriters = () => {
       node.querySelector(".cancel-inline-writer").dataset.writerId = writer.id;
     }
 
+    Intelligence.attachProfile(item, writer);
     songwriterList.append(node);
   });
 };
@@ -4340,6 +4264,7 @@ const summarizeReasons = (parts, session) => {
 };
 
 const getTopCandidates = (session, songwriters, max = Number.POSITIVE_INFINITY) => {
+  if (session.plan) return Matching.rank(session, songwriters, writerMatchesSessionLocation).all.slice(0, max);
   const sessionSeeking = normalizeRoles(session.seeking || []);
   const toplinerSubfilters = normalizeToplinerSubfilters(session.toplinerSubfilters || []);
   const producerSubfilters = normalizeProducerSubfilters(session.producerSubfilters || []);
@@ -4521,6 +4446,7 @@ const buildCandidateNode = (entry, index, availabilityByWriterId) => {
   const selectInput = c.querySelector(".candidate-select");
   if (selectInput) {
     selectInput.dataset.writerId = entry.writer.id;
+    selectInput.setAttribute("aria-label", "Include " + entry.writer.name + " in report");
     selectInput.checked = selectedPairingWriterIds.has(entry.writer.id);
   }
   const availability = availabilityByWriterId.get(entry.writer.id) || {
@@ -4528,14 +4454,14 @@ const buildCandidateNode = (entry, index, availabilityByWriterId) => {
     summary: "availability check failed",
   };
   const isAvailable = availability.status === "available";
-  const isCheckWithWriter = availability.status === "check-with-writer";
+  const isCheckWithWriter = !isAvailable && availability.status !== "busy";
   const isNonPublished = availability.status === "unavailable-access";
   const availabilityLabel = isAvailable
     ? "Available"
     : isCheckWithWriter
       ? "Check with Writer"
       : "Not available";
-  const availabilityDetail = availability.summary && !isCheckWithWriter ? ` (${availability.summary})` : "";
+  const availabilityDetail = availability.summary && availability.status !== "check-with-writer" ? ` (${availability.summary})` : "";
   c.querySelector(".candidate-name").textContent = `${index + 1}. ${entry.writer.name}`;
   c.querySelector(".candidate-score").textContent = `${entry.score}% ${getFitLabel(entry.score)}`;
   c.querySelector(".candidate-meta").textContent =
@@ -4549,6 +4475,20 @@ const buildCandidateNode = (entry, index, availabilityByWriterId) => {
   );
   c.querySelector(".candidate-reason").textContent =
     `${entry.reasons} | Bio: ${entry.writer.bio || "No bio available."}`;
+  if (entry.profile) {
+    c.querySelector(".candidate-score").textContent = entry.covered.length ? "Evidence found" : "Role match";
+    c.querySelector(".candidate-reason").textContent = entry.reasons;
+    c.querySelector(".candidate-meta").textContent = [entry.writer.location, entry.writer.roster,
+      entry.writer.published && "Published"].filter(Boolean).join(" · ");
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Bio & contact";
+    const info = document.createElement("p");
+    info.textContent = [entry.writer.bio, entry.writer.personalContact, entry.writer.managerContact]
+      .filter((v,i,a) => v && v !== "Not provided" && a.indexOf(v) === i).join(" · ");
+    details.append(summary, info);
+    c.querySelector(".candidate-item").append(details);
+  }
   return c;
 };
 
@@ -4572,6 +4512,12 @@ const renderLatestSessionResult = async () => {
   sessionsList.classList.add("loading");
 
   const allSongwriters = loadSongwriters();
+  if (latest.plan) {
+    sessionsList.classList.remove("loading");
+    Intelligence.render(latest, allSongwriters);
+    return;
+  }
+  document.getElementById("room-board").replaceChildren();
   const allCandidates = getTopCandidates(latest, allSongwriters);
   const validWriterIds = new Set(allCandidates.map((entry) => entry.writer.id));
   selectedPairingWriterIds = new Set(
@@ -4788,7 +4734,13 @@ const generateLatestPairingReport = () => {
     ? allMatched.filter((entry) => selectedPairingWriterIds.has(entry.writer.id))
     : allMatched;
 
-  const report = buildPairingReport(candidates);
+  const report = latest.plan ? Intelligence.report(latest, candidates) : buildPairingReport(candidates);
+  showPairingReport(report);
+  return true;
+};
+
+const showPairingReport = (report) => {
+  if (downloadReportLink.href.startsWith("blob:")) URL.revokeObjectURL(downloadReportLink.href);
   reportOutput.textContent = report;
   reportPanel.classList.remove("hidden");
 
@@ -5136,103 +5088,52 @@ sessionForm.addEventListener("submit", async (event) => {
     pairingPromptInput?.focus();
     return;
   }
+  const submit = sessionForm.querySelector('[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  sessionStatus.textContent = "Reading the brief…";
+  let parsed;
+  const userId = supabaseUser?.id;
   try {
-    const parsed = await parseAiPairingPrompt(pairingPrompt);
-    applyAiPairingParse(pairingPrompt, parsed);
+    parsed = await Intelligence.analyze({ prompt: pairingPrompt });
   } catch (error) {
-    sessionStatus.textContent = error.message || "Could not parse prompt.";
+    sessionStatus.textContent = error.message || "Could not read the brief.";
+    return;
+  } finally {
+    submit.disabled = false;
+  }
+  if (pairingPromptInput.value.trim() !== pairingPrompt || userId !== supabaseUser?.id) {
+    sessionStatus.textContent = "Search again to use your updated brief.";
     return;
   }
-
-  const brief = document.getElementById("session-title").value.trim();
-  const seeking = getSelectedSeeking();
-  const toplinerSubfilters = getSelectedToplinerSubfilters();
-  const producerSubfilters = getSelectedProducerSubfilters();
-  const locationInputValue = document.getElementById("session-location").value.trim().toLowerCase();
-  const location = locationInputValue || "anywhere";
-  const scheduleMode = scheduleModeInput.value;
-  const specificDate = sessionDateSpecificInput.value;
-  const startDate = sessionDateStartInput.value;
-  const endDate = sessionDateEndInput.value;
-  const includePublished = Boolean(includePublishedInput?.checked);
-  const publishedOnly = Boolean(publishedOnlyInput?.checked);
-  const publishedRoleMinimums = getPublishedRoleMinimums();
-
-  if (!brief) {
-    sessionStatus.textContent = "Add a session brief.";
+  const plan = Matching.plan(parsed);
+  if (!plan.slots.length || plan.slots.length > 6 || plan.minPublished > plan.slots.length) {
+    sessionStatus.textContent = "Specify one to six roles with no more published writers than available places.";
     return;
   }
-  if (!seeking.length) {
-    sessionStatus.textContent = "Select at least one Seeking option.";
+  const {scheduleMode, specificDate, startDate, endDate} = parsed;
+  if ((scheduleMode === "specific" && !specificDate) ||
+      (scheduleMode === "range" && (!startDate || !endDate || endDate < startDate))) {
+    sessionStatus.textContent = "Please clarify the session dates.";
     return;
   }
-  if (includePublished && publishedOnly) {
-    sessionStatus.textContent = "Choose either INCLUDE PUBLISHED WRITER or ONLY INCLUDE PUBLISHED WRITERS.";
-    return;
-  }
-  const invalidPublishedRoleMinimum = Object.keys(publishedRoleMinimums).find(
-    (role) => !seeking.includes(role)
-  );
-  if (invalidPublishedRoleMinimum) {
-    sessionStatus.textContent = `Published roster slot "${invalidPublishedRoleMinimum}" must also be selected in Seeking.`;
-    return;
-  }
-  if (!locationInputValue) sessionLocationInput.value = "anywhere";
-  if (!scheduleMode) {
-    sessionStatus.textContent = "need date(s)";
-    return;
-  }
-  if (scheduleMode === "specific" && !specificDate) {
-    sessionStatus.textContent = "Pick a specific date.";
-    return;
-  }
-  if (scheduleMode === "range" && (!startDate || !endDate)) {
-    sessionStatus.textContent = "Pick start and end dates.";
-    return;
-  }
-  if (scheduleMode === "range" && endDate < startDate) {
-    sessionStatus.textContent = "End date must be on/after start date.";
-    return;
-  }
-
-  const directionTags = extractTagsFromBrief(brief);
-  const strictIntentTags = extractStrictIntentTags(pairingPrompt);
-  const roleIntentClauses = extractRoleIntentClauses(pairingPrompt);
-  const requestedTimeWindow = extractPromptTimeWindow(pairingPrompt);
-  const requiredTags = ensureLocationTag(unique([...directionTags]), location);
-
   const session = {
-    id: crypto.randomUUID(),
-    title: brief,
-    briefText: brief,
-    promptText: pairingPrompt,
-    location,
-    seeking,
-    includePublished,
-    publishedOnly,
-    publishedRoleMinimums,
-    toplinerSubfilters,
-    producerSubfilters,
-    roleIntentClauses,
-    strictIntentTags,
-    requiredTags,
+    id: crypto.randomUUID(), plan,
+    title: parsed.brief || pairingPrompt, briefText: parsed.brief || pairingPrompt,
+    promptText: pairingPrompt, location: parsed.location || "anywhere",
+    seeking: unique(plan.slots.map(slot => slot.role)),
+    includePublished: plan.minPublished > 0, publishedOnly: parsed.publishedScope === "only",
+    requiredTags: unique(plan.slots.flatMap(slot => [...slot.required.flat(), ...slot.preferred])),
     priorityTags: [],
     schedule: {
-      mode: scheduleMode,
-      specificDate: scheduleMode === "specific" ? specificDate : "",
-      startDate: scheduleMode === "specific" ? specificDate : startDate,
+      mode: scheduleMode, specificDate, startDate: scheduleMode === "specific" ? specificDate : startDate,
       endDate: scheduleMode === "specific" ? specificDate : endDate,
-      allowWeekends: false,
-      requestedTimeWindow: requestedTimeWindow || null,
+      allowWeekends: parsed.allowWeekends || scheduleMode === "specific",
+      requestedTimeWindow: extractPromptTimeWindow(pairingPrompt),
     },
-    status: PAIRING_STATUS.pending,
-    approvalNotes: "",
-    movedToScheduleAt: null,
-    candidateWriterIds: [],
-    auditTrail: [{ at: Date.now(), message: "Pairing created." }],
-    createdAt: Date.now(),
+    status: PAIRING_STATUS.pending, approvalNotes: "", movedToScheduleAt: null, candidateWriterIds: [],
+    auditTrail: [{at:Date.now(), message:"Pairing created."}], createdAt: Date.now(),
   };
-
   saveSessions([session, ...loadSessions()]);
   latestRenderedSessionId = session.id;
   showLatestPairingResults = true;
@@ -5255,7 +5156,7 @@ sessionForm.addEventListener("submit", async (event) => {
     selectedBriefForSessionId = null;
   }
 
-  sessionStatus.textContent = `Pairing complete. Extracted ${session.requiredTags.length} tags from brief.`;
+  sessionStatus.textContent = "";
   reportPanel.classList.add("hidden");
   reportOutput.textContent = "";
   downloadReportLink.href = "#";
@@ -5358,11 +5259,13 @@ if (sessionsList) {
     if (!target.classList.contains("candidate-select")) return;
     const writerId = String(target.dataset.writerId || "").trim();
     if (!writerId) return;
+    reportPanel.classList.add("hidden");
     if (target.checked) {
       selectedPairingWriterIds.add(writerId);
     } else {
       selectedPairingWriterIds.delete(writerId);
     }
+    Intelligence.updateReportLabel();
   });
 }
 
@@ -5425,7 +5328,7 @@ refreshPairingButton.addEventListener("click", () => {
   showLatestPairingResults = false;
   visiblePairingResultsCount = PAIRING_RESULTS_PAGE_SIZE;
   activeCandidateFilterKey = "";
-  sessionStatus.textContent = "Latest pairing results cleared. Use Open Pairings to reopen one.";
+  sessionStatus.textContent = "Pairing results cleared.";
   reportPanel.classList.add("hidden");
   reportOutput.textContent = "";
   downloadReportLink.href = "#";
@@ -5437,6 +5340,7 @@ refreshPairingButton.addEventListener("click", () => {
 
 refreshSessionBriefButton.addEventListener("click", () => {
   sessionForm.reset();
+  refreshPairingButton.click();
   selectedBriefForSessionId = null;
   scheduleModeInput.value = "";
   setScheduleModeUi();
@@ -6162,6 +6066,7 @@ if (calendarMenuToggleButton && calendarMenuPanel) {
   });
 }
 
+Intelligence.init();
 setSongwriterFormMode(false);
 setNewPairingOpen(false);
 setSongwriterSection("");

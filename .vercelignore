@@ -1,0 +1,8 @@
+tests/
+*.md
+*.sql
+*.py
+*_roster_import.csv
+new_songwriters_from_plush.csv
+generated_images/
+Bounce.mp4
