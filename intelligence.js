@@ -18,12 +18,37 @@ const Intelligence = (() => {
   const cache = new Map();
   const reviewed = new Set();
   let reviewList = [], batch;
+  let enrichment;
+  const pauseKey = () => "sessionSync.pauseAI." + userId;
+
+  function showProgress({total, current, tagged, missing, failed, blocked, paused}) {
+    const done = current + missing === total;
+    const label = blocked ? "Stopped after errors" : paused ? "Paused" : done ? "Up to date" :
+      failed && current + missing + failed === total ? "Needs retry" : "Analyzing";
+    byId("ai-coverage").hidden = !total;
+    byId("ai-progress").textContent = [
+      "AI profiles", label, current + " of " + (total - missing) + " analyzed",
+      tagged + " with supported tags", missing && missing + " need bios", failed && failed + " failed",
+    ].filter(Boolean).join(" · ");
+    const btn = byId("ai-toggle");
+    btn.dataset.action = paused ? "Resume" : blocked || label === "Needs retry" ? "Retry" : "Pause";
+    btn.textContent = btn.dataset.action + " on this device";
+  }
   const key = () => "sessionSync.savedRooms." + userId;
   const saved = () => JSON.parse(localStorage.getItem(key()) || "[]");
   const slotIds = room => Matching.ids(room.members);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   function init() {
+    byId("ai-toggle").addEventListener("click", event => {
+      const pause = event.currentTarget.dataset.action === "Pause";
+      localStorage.setItem(pauseKey(), String(pause));
+      enrichment?.pause(pause);
+      if (!pause) pullSongwritersFromSupabase();
+    });
+    window.addEventListener("storage", event => {
+      if (event.key === pauseKey()) enrichment?.pause(event.newValue === "true");
+    });
     byId("review-matches").addEventListener("click", reviewBatch);
     document.querySelectorAll(".brief-examples button").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -36,6 +61,13 @@ const Intelligence = (() => {
   function setUser(id) {
     if (id === userId) return;
     userId = id;
+    enrichment?.stop();
+    byId("ai-coverage").hidden = true;
+    enrichment = id && Enrichment.create({
+      analyze, status:showProgress, paused:localStorage.getItem(pauseKey()) === "true",
+      ready:() => canUseSupabase() && supabaseUser.id === id && !supabasePushTimeout && !supabaseWriting,
+      write:(row, profile) => Enrichment.save(supabaseClient, SHARED_OWNER_ID, row, profile),
+    });
     cache.clear();
     pending.clear();
     reviewed.clear();
@@ -66,8 +98,9 @@ const Intelligence = (() => {
 
   function setReviewList(writers) {
     reviewList = writers;
-    const queue = writers.filter(w => !reviewed.has(w.id) && Matching.creativeText(w));
+    const queue = writers.filter(w => !reviewed.has(w.id) && !Matching.isCurrent(w) && Matching.creativeText(w));
     const btn = byId("review-matches");
+    btn.classList.toggle("hidden", !batch && !queue.length);
     btn.textContent = batch ? "Stop after current profile" : queue.length
       ? "Suggest updates for " + (queue.length > 5 ? "next 5" : queue.length) : "Review complete";
     btn.disabled = !batch && !queue.length;
@@ -129,6 +162,9 @@ const Intelligence = (() => {
 
   function attachProfile(item, writer) {
     const details = item.querySelector(".profile-insights");
+    const stored = Matching.isCurrent(writer);
+    const tags = Matching.aiItems(writer);
+    if (tags.length) details.querySelector("summary").textContent = "Credits & AI suggestions · " + tags.map(s => s.value).join(" · ");
     details.addEventListener("toggle", () => {
       if (!details.open || details.dataset.ready) return;
       details.dataset.ready = "true";
@@ -163,12 +199,15 @@ const Intelligence = (() => {
         }
       });
       suggest.disabled = !source;
-      panel.append(preview, suggest, status, results);
-      function review(items) {
+      panel.append(preview);
+      if (!stored) panel.append(suggest);
+      panel.append(status, results);
+      function review(items, shared = false) {
         results.replaceChildren();
         const suggestions = Matching.suggestions(writer, items);
         status.textContent = suggestions.length
-          ? "AI suggestions · Select and edit what you want to add. Only approved changes affect matching."
+          ? shared ? "AI suggestions · Select to add to confirmed fields or remove from AI suggestions. Edits apply when you add."
+            : "AI preview · Select and edit what you want to add to confirmed fields."
           : "No new supported suggestions for this profile.";
         if (!suggestions.length) return;
         const rows = suggestions.map(s => {
@@ -195,7 +234,7 @@ const Intelligence = (() => {
           }
           approve.disabled = true;
           try {
-            await applyUpdates(writer, source, updates);
+            await applyUpdates(writer, source, updates, shared ? selected.map(r => r.s.value) : []);
             cache.delete(writer.id);
             songwriterStatus.textContent = "Updated " + writer.name + " with the selected attributes.";
             renderSongwriters();
@@ -205,25 +244,36 @@ const Intelligence = (() => {
             approve.disabled = false;
           }
         }, "mini-btn");
-        results.append(approve,button("Dismiss", () => {
+        results.append(approve, shared ? button("Remove selected suggestions", async () => {
+          const removed = rows.filter(r => r.check.checked).map(r => r.s.value);
+          if (!removed.length) { status.textContent = "Select a suggestion to remove."; return; }
+          try {
+            await applyUpdates(writer, source, [], removed);
+            songwriterStatus.textContent = "Removed selected AI suggestions for " + writer.name + ".";
+            renderSongwriters();
+            renderLatestSessionResult();
+          } catch (error) { status.textContent = error.message; }
+        }) : button("Dismiss", () => {
           cache.delete(writer.id);
           results.replaceChildren();
           status.textContent = "Suggestions dismissed.";
         }));
       }
       const previous = cache.get(writer.id);
-      if (previous?.source === source) review(previous.items);
+      if (stored) review(tags, true);
+      else if (previous?.source === source) review(previous.items);
     });
-    if (cache.has(writer.id)) details.open = true;
+    if (!stored && cache.has(writer.id)) details.open = true;
   }
 
-  async function applyUpdates(writer, source, updates) {
-    if (!canUseSupabase() || inlineEditingWriterId || supabasePushTimeout) throw new Error("Finish editing and let the roster sync first.");
+  async function applyUpdates(writer, source, updates, removed) {
+    if (!canUseSupabase() || inlineEditingWriterId || supabasePushTimeout || supabaseWriting) throw new Error("Finish editing and let the roster sync first.");
     const current = loadSongwriters().find(w => w.id === writer.id);
-    if (!current || Matching.creativeText(current) !== source) throw new Error("Profile changed. Reopen it for a fresh review.");
+    if (!current || current.updatedAt !== writer.updatedAt || Matching.creativeText(current) !== source) throw new Error("Profile changed. Reopen it for a fresh review.");
     const next = { ...current, roles:normalizeRoles([...(current.roles || []), ...updates.filter(s => s.kind === "role").map(s => s.value)]),
       tags:normalizeTagsArray([...current.tags, ...updates.filter(s => s.kind !== "role").map(s => s.value)]),
-      updatedAt:Date.now() };
+      updatedAt:Math.max(Date.now(), current.updatedAt + 1) };
+    if (removed.length) next.aiProfile = {...current.aiProfile, items:current.aiProfile.items.filter(s => !removed.includes(s.value))};
     // Approvals update just this row, only when the reviewed version still exists.
     const {data,error} = await supabaseClient.from("songwriters").update({data:next, updated_at:next.updatedAt})
       .eq("owner_id", SHARED_OWNER_ID).eq("id",writer.id).eq("updated_at",current.updatedAt).select("id");
@@ -481,5 +531,6 @@ const Intelligence = (() => {
     ].filter(Boolean).join("\n\n");
   }
 
-  return { init, setUser, analyze, attachProfile, setReviewList, updateReportLabel, render, report };
+  return { init, setUser, analyze, attachProfile, setReviewList, updateReportLabel, render, report,
+    syncProfiles:rows => enrichment?.update(rows) };
 })();

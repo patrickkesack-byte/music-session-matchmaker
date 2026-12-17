@@ -14,7 +14,11 @@ Describe the people, sound, location and dates in one brief. The authenticated A
 
 ## Profile review
 
-Search Songwriters by roster or name. Open **Credits & AI suggestions** to inspect extracted credits and preview the text used for analysis. A single review sends the bio and extracted credits to OpenAI. The batch button reviews up to five profiles at a time with confirmation. Each profile uses one AI request. Unapproved suggestions stay in memory. Approving changes updates only that shared profile if its version still matches. Edit the writer to correct existing tags and roles.
+While a team member has the app open and signed in, the roster sync queues new or changed bios and labeled credit lists for OpenAI. The Songwriters tab shows progress and offers pause, resume and retry on this device. Closing the app interrupts work. The next signed-in session picks up from the shared results. Browser locks coordinate tabs on one device. Simultaneous devices can occasionally analyze the same writer, but only the first write for a given row version succeeds.
+
+Each eligible profile uses one request, with limited retries. Contact and calendar fields are excluded. Keep private information out of bios and labeled credits. Suggestions require a quote from the input and live in a separate aiProfile object on the shared row. A versioned fingerprint invalidates results when the input changes. Empty results are remembered. Inferred musical tags help with search and soft preferences only. They cannot satisfy mandatory skills, roles or credit requirements.
+
+Open **Credits & AI suggestions** to inspect quotes, remove suggestions or add selected ones to confirmed fields. Removal persists until the input changes. Manual previews remain available for pending profiles. Saving a review checks for concurrent changes.
 
 ## Running and testing
 

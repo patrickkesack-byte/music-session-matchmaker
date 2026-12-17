@@ -215,6 +215,8 @@ let supabaseClient = null;
 let supabaseUser = null;
 let supabasePollIntervalId = null;
 let supabaseSyncInFlight = false;
+let supabaseWriting = 0;
+let pendingRosterBase = null;
 let lastSupabaseSyncMs = 0;
 let supabasePushTimeout = null;
 let autoLogoutTimeoutId = null;
@@ -1012,10 +1014,12 @@ const queueRemoteSongwriterPush = (songwriters) => {
 
 const saveSongwriters = (songwriters, options = {}) => {
   const normalized = (songwriters || []).map(normalizeSongwriterRecord);
+  const previous = !options.skipSupabase && canUseSupabase()
+    ? JSON.parse(localStorage.getItem(STORAGE_KEYS.songwriters) || "[]") : [];
   localStorage.setItem(STORAGE_KEYS.songwriters, JSON.stringify(normalized));
   writerCalendarEventsCache.clear();
   if (!options.skipSupabase) {
-    queueSupabaseSongwriterPush(normalized);
+    queueSupabaseSongwriterPush(normalized, previous);
   }
   if (!options.skipRemote && !supabaseUser) {
     queueRemoteSongwriterPush(normalized);
@@ -1406,7 +1410,8 @@ const mergeSongwritersForSupabase = (localItems, remoteItems) => {
 };
 
 const pullSongwritersFromSupabase = async () => {
-  if (!canUseSupabase() || supabaseSyncInFlight) return;
+  if (!canUseSupabase() || supabaseSyncInFlight || supabasePushTimeout || supabaseWriting) return;
+  const user = supabaseUser.id;
   supabaseSyncInFlight = true;
   try {
     const { data, error } = await supabaseClient
@@ -1414,6 +1419,7 @@ const pullSongwritersFromSupabase = async () => {
       .select("id,data,updated_at")
       .eq("owner_id", SHARED_OWNER_ID);
     if (error) throw error;
+    if (user !== supabaseUser?.id || supabasePushTimeout || supabaseWriting) return;
     const remoteItems = (data || [])
       .map((row) => normalizeSongwriterRecord({ ...(row.data || {}), id: row.id, updatedAt: row.updated_at || Date.now() }));
     const localItems = loadSongwriters();
@@ -1426,9 +1432,11 @@ const pullSongwritersFromSupabase = async () => {
       .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
     if (JSON.stringify(localSorted) !== JSON.stringify(remoteSorted)) {
       saveSongwriters(remoteSorted, { skipRemote: true, skipSupabase: true });
-      refreshSongwriterUi();
+      // Keep an open suggestion review intact while unrelated profiles sync.
+      if (!songwriterList.querySelector(".profile-insights[open]")) refreshSongwriterUi();
       renderLatestSessionResult();
     }
+    Intelligence.syncProfiles(data || []);
     lastSupabaseSyncMs = Date.now();
     setSharedSyncStatus("Supabase sync active.");
   } catch (error) {
@@ -1438,10 +1446,11 @@ const pullSongwritersFromSupabase = async () => {
   }
 };
 
-const pushSongwritersToSupabase = async (items) => {
+const pushSongwritersToSupabase = async (items, previous) => {
   if (!canUseSupabase()) return;
-  const normalizedItems = (items || []).map(normalizeSongwriterRecord);
-  const rows = normalizedItems.map((writer) => {
+  // Saving a writer must not overwrite AI profiles or edits on unrelated rows.
+  const before = new Map(previous.map(w => [w.id, w.updatedAt]));
+  const rows = items.filter(w => !before.has(w.id) || before.get(w.id) !== w.updatedAt).map((writer) => {
     const record = normalizeSongwriterRecord(writer);
     return {
       owner_id: SHARED_OWNER_ID,
@@ -1457,18 +1466,8 @@ const pushSongwritersToSupabase = async (items) => {
     if (error) throw error;
   }
 
-  // Propagate deletions: remove remote rows not present in current local snapshot.
-  const localIds = new Set(normalizedItems.map((writer) => writer.id).filter(Boolean));
-  const { data: remoteRows, error: remoteError } = await supabaseClient
-    .from("songwriters")
-    .select("id")
-    .eq("owner_id", SHARED_OWNER_ID);
-  if (remoteError) throw remoteError;
-
-  const staleIds = (remoteRows || [])
-    .map((row) => row.id)
-    .filter((id) => id && !localIds.has(id));
-
+  const localIds = new Set(items.map(w => w.id));
+  const staleIds = previous.map(w => w.id).filter(id => id && !localIds.has(id));
   if (!staleIds.length) return;
 
   const chunkSize = 200;
@@ -1483,17 +1482,25 @@ const pushSongwritersToSupabase = async (items) => {
   }
 };
 
-const queueSupabaseSongwriterPush = (songwriters) => {
+const queueSupabaseSongwriterPush = (songwriters, previous) => {
   if (!canUseSupabase()) return;
+  const user = supabaseUser.id;
   if (supabasePushTimeout) clearTimeout(supabasePushTimeout);
+  if (pendingRosterBase?.user !== user) pendingRosterBase = { user, previous };
   const snapshot = (songwriters || []).map(normalizeSongwriterRecord);
   supabasePushTimeout = setTimeout(async () => {
     supabasePushTimeout = null;
+    const base = pendingRosterBase;
+    pendingRosterBase = null;
+    if (user !== supabaseUser?.id) return;
+    supabaseWriting++;
     try {
-      await pushSongwritersToSupabase(snapshot);
+      await pushSongwritersToSupabase(snapshot, base.previous);
       setSharedSyncStatus("Supabase sync active.");
     } catch (error) {
       setSharedSyncStatus(error.message || "Supabase sync failed.", true);
+    } finally {
+      supabaseWriting--;
     }
   }, 220);
 };
@@ -3360,6 +3367,7 @@ const matchesSearch = (writer, query) => {
     writer.notes || "",
     ...(writer.roles || []),
     ...(writer.tags || []),
+    ...Matching.aiItems(writer).filter(s => s.kind !== "role").map(s => s.value),
   ]
     .join(" ")
     .toLowerCase();
@@ -5062,7 +5070,7 @@ songwriterForm.addEventListener("submit", (event) => {
     if (idx !== -1) {
       songwriter.createdAt = songwriters[idx].createdAt || songwriter.createdAt;
       songwriter.updatedAt = Date.now();
-      songwriters[idx] = songwriter;
+      songwriters[idx] = { ...songwriters[idx], ...songwriter };
     }
   } else {
     songwriters.push(songwriter);

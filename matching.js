@@ -145,20 +145,45 @@ const Matching = (() => {
     const context = norm(bio.split(/(?:selected credits|recent collaborators|credits\s*:|cuts\s*:)/i)[0]);
     const evidence = [...unique(credits).map(text => ({ kind: "Credit", text, key: norm(text) })),
       ...people.map(text => ({ kind: "Collaborator", text, key: norm(text) }))];
-    return { writer, tags, context, evidence, people: people.map(norm), name: norm(writer.name), roster: norm(writer.roster) };
+    const inferred = aiItems(writer).filter(item => item.kind !== "role").map(item => norm(item.value));
+    return { writer, tags, inferred, context, evidence, people: people.map(norm), name: norm(writer.name), roster: norm(writer.roster) };
   }
 
   function creativeText(writer) {
-    const p = profile(writer);
-    const extras = p.evidence.filter(e => !writer.bio?.includes(e.text)).map(e => e.text);
-    return [writer.bio, ...extras].filter(Boolean).join("\n")
+    const bio = clean(writer.bio).replace(/^bio pending update\.?$/i, "");
+    // Only explicitly labeled work lists can leave the notes field.
+    const extras = clean(writer.notes).split(/[;\n]/).map(clean)
+      .filter(line => /^(?:(?:selected |additional )?credits|notable works|cuts|(?:recent )?collaborators?)\s*(?:[:—–-]|include\b)/i.test(line))
+      .map(line => line.split(/\.\s+|\s+(?:contact|notes?|manager|private|phone|email)\s*:/i)[0])
+      .filter(line => !bio.includes(line));
+    const text = [bio, ...extras].filter(Boolean).join("\n")
       .replace(/(?:https?:\/\/|webcal:\/\/|www\.)\S+|\S+@\S+|(?:\+?\d[\s().-]*){8,}/gi, "[removed]").slice(0, 5000);
+    return /\p{L}/u.test(text.replaceAll("[removed]", "")) ? text : "";
+  }
+
+  // Versioned change detector for the exact input. Never used for authentication.
+  function sourceKey(text) {
+    let a = 2166136261, b = 5381;
+    for (let i = 0; i < text.length; i++) {
+      a = Math.imul(a ^ text.charCodeAt(i), 16777619);
+      b = Math.imul(b, 33) ^ text.charCodeAt(i);
+    }
+    return text && ["v1", text.length, a >>> 0, b >>> 0].join("-");
+  }
+
+  function isCurrent(writer, key = sourceKey(creativeText(writer))) {
+    return Boolean(key && writer.aiProfile?.source === key && Array.isArray(writer.aiProfile.items));
+  }
+
+  function aiItems(writer) {
+    return writer.aiProfile && isCurrent(writer) ? suggestions(writer, writer.aiProfile.items) : [];
   }
 
   function suggestions(writer, items) {
     const source = creativeText(writer);
     const seen = new Set([...(writer.tags || []), ...(writer.roles || [])].map(norm));
-    return (items || []).filter(item => {
+    return (Array.isArray(items) ? items : []).filter(item => {
+      if (typeof item?.value !== "string" || typeof item.evidence !== "string" || item.evidence.length > 240) return false;
       const key = norm(item.value);
       if (!key || key.length > 55 || seen.has(key) || /[|,\n@]/.test(item.value)) return false;
       if (item.kind === "role" && !roles.includes(item.value)) return false;
@@ -216,12 +241,22 @@ const Matching = (() => {
       } else if (has(norm(writer.bio), norm(term)) || p.tags.includes(norm(term))) {
         earned += 1;
         reasons.push("Profile mentions " + term);
+      } else if (p.inferred.includes(norm(term))) {
+        earned += 0.5;
+        reasons.push(term + " (AI stylistic fit)");
       } else continue;
       covered.push(term);
     }
     for (const term of s.preferred) {
       const match = skill(p, term);
-      if (!match) continue;
+      if (!match) {
+        if (p.inferred.some(tag => has(tag, norm(term)))) {
+          earned += 0.5;
+          reasons.push(term + " (AI suggestion)");
+          covered.push(term);
+        }
+        continue;
+      }
       earned += match === "tag" ? 1 : 0.85;
       reasons.push(term + " (" + match + ")");
       covered.push(term);
@@ -322,6 +357,6 @@ const Matching = (() => {
       return valid(next,plan) && !otherRooms.some(r => signature(r.members) === signature(next));
     });
   }
-  return { roles, labels, norm, plan, ground, profile, creativeText, suggestions, slotLabel, rank, valid, ids, signature, describe, propose, swaps };
+  return { roles, labels, norm, plan, ground, profile, creativeText, sourceKey, isCurrent, aiItems, suggestions, slotLabel, rank, valid, ids, signature, describe, propose, swaps };
 })();
 if (typeof module !== "undefined") module.exports = Matching;
