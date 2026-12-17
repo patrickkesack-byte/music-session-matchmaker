@@ -182,10 +182,18 @@ const Matching = (() => {
   function suggestions(writer, items) {
     const source = creativeText(writer);
     const seen = new Set([...(writer.tags || []), ...(writer.roles || [])].map(norm));
+    // A quote proves the words exist, not that a song title is a writing skill.
+    // Apply these checks when reading saved results as well as on generation.
+    const titles = new Set([...source.matchAll(/["“]([^"”\n]+)["”]/g)].map(m => norm(m[1].split(/\s*\(feat/i)[0])));
     return (Array.isArray(items) ? items : []).filter(item => {
       if (typeof item?.value !== "string" || typeof item.evidence !== "string" || item.evidence.length > 240) return false;
       const key = norm(item.value);
-      if (!key || key.length > 55 || seen.has(key) || /[|,\n@]/.test(item.value)) return false;
+      if (!key || key.length > 55 || seen.has(key) || /[|,\n@"“”]/.test(item.value)) return false;
+      if (titles.has(key) || /\b(?:feat|featuring|collaborat\w*|credits?|based|worked with|synergy|commercially viable)\b/.test(key)) return false;
+      if (item.kind !== "role" && /^(?:writer|songwriter|artist|producer|creative|music|versatile|singer)$/.test(key)) return false;
+      if (item.kind === "influence" && !/\b(?:influenc\w*|inspir\w*|draws? from)\b/i.test(item.evidence)) return false;
+      if (item.kind !== "artist fit" && item.kind !== "role" && item.kind !== "influence" &&
+          item.evidence.split(/\s+[-–—]\s+|[•\n]/).some((part,i,parts) => parts.length > 1 && norm(part) === key)) return false;
       if (item.kind === "role" && !roles.includes(item.value)) return false;
       if (!item.evidence || item.evidence.length < 3 || !source.includes(item.evidence)) return false;
       seen.add(key);

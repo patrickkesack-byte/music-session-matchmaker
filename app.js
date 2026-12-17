@@ -3353,6 +3353,7 @@ const switchView = (viewKey) => {
 
 const matchesSearch = (writer, query) => {
   if (!query) return true;
+  if (query === "needs:bio") return !Matching.creativeText(writer);
   const haystack = [
     writer.name || "",
     writer.location || "",

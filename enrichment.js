@@ -39,7 +39,7 @@ const Enrichment = (() => {
         if (stopped || !saved) return;
         errors = 0;
         failures.delete(row.id);
-        completed.set(row.id, {source, version:row.updated_at, tagged:items.length > 0});
+        completed.set(row.id, {source, version:row.updated_at, tagged:M.suggestions(row.data, items).length > 0});
       } catch (err) {
         failures.set(row.id, (failures.get(row.id) || 0) + 1);
         if (err.verification || ++errors >= 3) blocked = true;
@@ -71,7 +71,7 @@ const Enrichment = (() => {
         if (!text) { missing++; continue; }
         if (M.isCurrent(row.data, source)) {
           current++;
-          if (row.data.aiProfile.items.length) tagged++;
+          if (M.suggestions(row.data, row.data.aiProfile.items).length) tagged++;
           continue;
         }
         if (completed.has(row.id)) {

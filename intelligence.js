@@ -26,9 +26,10 @@ const Intelligence = (() => {
     const label = blocked ? "Stopped after errors" : paused ? "Paused" : done ? "Up to date" :
       failed && current + missing + failed === total ? "Needs retry" : "Analyzing";
     byId("ai-coverage").hidden = !total;
+    byId("ai-missing").classList.toggle("hidden", !missing);
     byId("ai-progress").textContent = [
       "AI profiles", label, current + " of " + (total - missing) + " analyzed",
-      tagged + " with supported tags", missing && missing + " need bios", failed && failed + " failed",
+      tagged + " with new suggestions", missing && missing + " need bios", failed && failed + " failed",
     ].filter(Boolean).join(" · ");
     const btn = byId("ai-toggle");
     btn.dataset.action = paused ? "Resume" : blocked || label === "Needs retry" ? "Retry" : "Pause";
@@ -40,6 +41,10 @@ const Intelligence = (() => {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   function init() {
+    byId("ai-missing").addEventListener("click", () => {
+      writerSearchInput.value = "needs:bio";
+      writerSearchInput.dispatchEvent(new Event("input"));
+    });
     byId("ai-toggle").addEventListener("click", event => {
       const pause = event.currentTarget.dataset.action === "Pause";
       localStorage.setItem(pauseKey(), String(pause));

@@ -97,3 +97,16 @@ test("repeated service failures stop the queue and sign-out stops pending writes
   await signingOut.update(rows);
   assert.equal(writes,0);
 });
+
+test("saved title, feature and generic collaboration suggestions stay out of search and review", () => {
+  const bio = 'Selected credits — Example - “Chlorine” • Singer - Off With Her Head. Strong collaborator featuring Guest. Writes big choruses.';
+  const suggestions = [
+    {kind:"writing", value:"chlorine", evidence:"Chlorine"},
+    {kind:"writing", value:"Off With Her Head", evidence:"Singer - Off With Her Head"},
+    {kind:"production", value:"featuring Guest", evidence:"featuring Guest"},
+    {kind:"influence", value:"Example", evidence:"Example"},
+    {kind:"session strength", value:"strong collaborator", evidence:"Strong collaborator"},
+    item,
+  ];
+  assert.deepEqual(M.aiItems({bio, aiProfile:{source:M.sourceKey(bio),items:suggestions}}),[item]);
+});
