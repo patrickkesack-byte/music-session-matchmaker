@@ -29,10 +29,10 @@ test("the Hotlap brief finds the same vocal capabilities across roles and altern
     assert.deepEqual(plan.slots.map(s=>s.role),["rapper"]);
     assert.equal(M.roleLabel(plan.slots[0]),"Rap / hip-hop vocals");
     const {all}=rank(plan,pool);
-    assert.deepEqual(M.ids(all),["A","B","C","D","E","F","G"]);
+    assert.deepEqual(M.ids(all),["A","B","E","C","D","F","G"]);
     assert.match(all[1].reasons,/Rap performance \(bio\)/);
-    assert.match(all[2].reasons,/hiphop tag.*singer role/);
-    assert.match(all[4].reasons,/hip-hop \(bio\).*Vocals \(bio\)/);
+    assert.match(all[3].reasons,/hiphop tag.*singer role/);
+    assert.match(all[2].reasons,/hip-hop \(bio\).*Vocals \(bio\)/);
     assert.equal(all[5].proofs[0].person,"Kendrick Lamar");
     assert.match(all[6].reasons,/Topline.*Confirm vocal delivery/);
     assert.doesNotMatch(all[6].reasons,/rapper/);
@@ -42,11 +42,11 @@ test("the Hotlap brief finds the same vocal capabilities across roles and altern
 test("the same request in different words has one seat, independent requests keep their own constraints",()=>{
   for(const text of ["rap vocalist in LA","hip-hop vocals","someone who does rap music and vocals","vocalists who work in hip hop"]) {
     const plan=search(text,{role:"singer",required:[["rap"],["vocals"]]});
-    assert.deepEqual(M.ids(rank(plan,pool).all),["A","B","C","D","E","F","G"],text);
+    assert.deepEqual(M.ids(rank(plan,pool).all),["A","B","E","C","D","F","G"],text);
   }
   const room = M.ground("house producer and a rapper in LA",{slots:[{role:"producer"},{role:"rapper"}]});
   const {lists}=rank(room,[...pool,w("H","producer",["house"])]);
-  assert.deepEqual(lists.map(M.ids),[["H"],["A","B","C","D","E","F","G"]]);
+  assert.deepEqual(lists.map(M.ids),[["H"],["A","B","E","C","D","F","G"]]);
   assert.ok(M.valid(M.propose(lists,room,0).members,room));
   assert.equal(search("rap producer",{role:"producer"}).slots[0].role,"producer");
   assert.equal(M.ground("a rapper and a singer",{slots:[{role:"rapper"},{role:"singer"}]}).slots.length,2);

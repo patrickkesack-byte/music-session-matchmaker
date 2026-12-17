@@ -32,6 +32,39 @@ const CreativeUI = (() => {
       parent.append(row);
     }
   }
+  function evidence(parent,facts) {
+    if (!facts?.length) return;
+    const details=el("details","dna-picker");
+    details.append(el("summary","","Evidence from the bio"));
+    const quotes=new Set(facts.map(f=>f.clause.quote));
+    for (const quote of quotes) {
+      const labels=facts.filter(f=>f.clause.quote===quote).map(f=>f.label);
+      const row=el("div","dna-source-row");
+      row.append(el("strong","",labels.join(" · ")),el("p","",quote));
+      details.append(row);
+    }
+    parent.append(details);
+  }
+  function bioSummary(parent,bio) {
+    const {roles,genres,strengths}=bio;
+    if (!roles.length && !genres.length && !strengths.length) return;
+    const box=el("div","dna-board");
+    box.append(el("strong","","From the bio"));
+    const list=(label,items)=>{
+      if (!items.length) return;
+      const row=el("p");
+      row.append(el("strong","",label+" · "),document.createTextNode(items.map(item=>item.label).join(", ")));
+      box.append(row);
+    };
+    const main=t=>t.level===3;
+    list("Primary work",roles.filter(main));
+    list(roles.some(main)?"Additional work":"Work mentioned",roles.filter(t=>!main(t)));
+    list("Main genres",genres.filter(main));
+    list(genres.some(main)?"Other genres":"Genres mentioned",genres.filter(t=>!main(t)));
+    list("Skills",strengths);
+    evidence(box,[...roles,...genres,...strengths]);
+    parent.append(box);
+  }
   function showProfile(writer,history,label=writer.name) {
     const dialog=document.getElementById("artist-dna");
     const writers=loadSongwriters();
@@ -43,7 +76,8 @@ const CreativeUI = (() => {
     for (const name of Creative.projects(writer)) {
       if (name!==label) projects.append(button(name,()=>showProfile(writer,history,name)));
     }
-    const need=writer.roles?.includes("producer")?"a vocalist":"a producer";
+    const mainWork=profile.solo && profile.p.bio.roles.filter(r=>r.level===3);
+    const need=(mainWork?.length ? mainWork.some(r=>r.key==="producer") : writer.roles?.includes("producer"))?"a vocalist":"a producer";
     projects.prepend(button("Pair with "+label,()=>{
       dialog.close();
       switchView("pairing");
@@ -54,6 +88,7 @@ const CreativeUI = (() => {
     if (profile.solo && !writer.visitor) {
       const tags=(writer.tags||[]).filter(t=>!writer.roles?.includes(t) && t!==writer.location);
       const ai=Matching.aiItems(writer).filter(t=>t.kind!=="role");
+      bioSummary(dialog,profile.p.bio);
       dialog.append(el("h4","","Roster profile"),el("p","",writer.bio || "Bio pending"));
       if (tags.length) dialog.append(hint("Profile tags · "+tags.join(" · ")));
       if (ai.length) dialog.append(hint("AI suggestions · "+ai.map(t=>t.value).join(" · ")));
@@ -160,6 +195,7 @@ const CreativeUI = (() => {
     parent.append(box);
   }
   function candidate(parent,e,history,change) {
+    evidence(parent,e.facts);
     if (e.link) {
       const row=hint(e.link.text+" ");
       if (e.link.url) row.append(link(e.link.url));

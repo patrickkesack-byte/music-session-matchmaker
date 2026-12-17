@@ -105,7 +105,7 @@ const Matching = (() => {
     if (genericPublished && parsed.publishedScope !== "only") {
       result.minPublished = Math.max(1,result.minPublished);
     }
-    const genres = "deep house|tech house|latin house|progressive house|drum and bass|dance pop|hiphop|kpop|rnb|house|techno|pop|country|trap|rap|electronic|indie|trance|afrobeat|dance";
+    const genres = [...styleNames,"rap","alt pop","dnb"].join("|");
     const negative = [...prompt.matchAll(new RegExp("\\b(?:no|without|avoid|exclude|nothing too|not too) (" + genres + "|commercial)\\b","g"))].map(m=>m[1]);
     const crossover = /\b(?:non ?dance|outside (?:of )?dance|beyond dance)\b/.test(prompt) && !negative.includes("dance") &&
       !/\b(?:never|zero|no|without|exclude)\b.{0,25}\bdance (?:credits?|experience|background|releases?|history)\b/.test(prompt);
@@ -193,6 +193,18 @@ const Matching = (() => {
           !slot.required.flat().some(t => norm(t) === "multi instrumentalist") && !result.slots.some(s=>s.role === "multi-instrumentalist")) {
         slot.required.push(["multi-instrumentalist"]);
       }
+      if (result.slots.length===1) {
+        const second = prompt.match(/\bwho (?:can |also |can also |also can |must |must also )?(sing|sings|produce|produces|topline|toplines|write|writes|play guitar|plays guitar|play piano|plays piano)\b/);
+        if (second && !/\b(?:preferably|ideally|or|optional)\b/.test(prompt)) {
+          const task=second[1].replace(/^plays? /,"").replace(/s$/,"");
+          if (taskRole(task)!==slot.role && !slot.required.flat().some(t=>norm(t)===task || norm(t)===second[1])) {
+            slot.required.push([task]);
+          }
+        }
+        if (slot.role==="producer" && /\bvocal producers?\b/.test(prompt) && !slot.required.flat().includes("vocal production")) {
+          slot.required.push(["vocal production"]);
+        }
+      }
       for (const key of ["required","credits"]) {
         const merged = [];
         for (const g of slot[key]) {
@@ -273,10 +285,13 @@ const Matching = (() => {
   function profile(writer) {
     const bio = clean(writer.bio);
     const evidence = creditEvidence(writer);
-    const tags = unique([...(writer.tags || []), ...(writer.roles || [])].map(norm));
-    const context = norm(bio.split(/(?:selected credits|recent collaborators|credits\s*:|cuts\s*:)/i)[0]);
-    const inferred = aiItems(writer).filter(item => item.kind !== "role").map(item => norm(item.value));
-    return { writer, tags, inferred, context, evidence, people:evidence.map(e=>e.key), name:norm(writer.name), roster:norm(writer.roster) };
+    const analysis=readBio(bio);
+    const tags = unique([...(writer.tags || []), ...(writer.roles || [])].map(norm))
+      .filter(t=>!unreliableGenre(t,bio,analysis));
+    const context = analysis.statements.map(s=>s.text).join(" ");
+    const suggested = aiItems(writer).filter(item => item.kind !== "role");
+    const inferred = suggested.map(item=>norm(item.value));
+    return { writer, bio:analysis, suggested, tags, inferred, context, evidence, people:evidence.map(e=>e.key), name:norm(writer.name), roster:norm(writer.roster) };
   }
 
   function creativeText(writer) {
@@ -337,75 +352,166 @@ const Matching = (() => {
     ...(s.less || []).map(t=>"Less "+t), ...(s.freshWith || []).map(t=>"Prefer new to "+t)].filter(Boolean).join(" · ");
   const exactCredit = (p, term) => p.evidence.find(e => e.key === artistKey(term));
 
-  // Match the work someone can do in a session without editing their profile.
-  // Keep job descriptions separate from song titles, wish lists and other people's roles.
-  function descriptions(bio) {
-    return clean(bio).replace(/["“][^"”]*["”]|https?:\/\/\S+|\bChance the Rapper\b/gi, " ")
-      .split(/[.!?;\n•]/).map(line=>line.split(/\b(?:(?:selected )?credits\s*[:—–-]|cuts\s*:|(?:recent collaborators|worked with|collaborated with|produced for|featuring|feat)\b)/i)[0])
-      .filter(line=>!speculative.test(line) && !/\b(?:doesn['’]?t|can['’]?t|cannot|looking for|seeking|influences?)\b/i.test(line))
-      .map(norm).filter(Boolean);
-  }
-  const rapGenre = /\b(?:rap|hiphop|drill|boom bap|grime|trap(?! (?:edm|dance|electronic)))\b/;
+  // Interpret what the subject does, keeping the clause where each skill came
+  // from. A track title, collaborator or influence isn't the subject's job.
+  const roleCues = {
+    producer: /\b(?:producer|produces|produced|producing|co produces|co produced|beat ?maker|(?:builds|makes|creates|programs) (?:the )?(?:tracks|beats)|track production|music production)\b/,
+    "co-writer": /\b(?:song ?writer|co writer|writer|lyricist|songwriting|co writes|writes|wrote|written|pens|writing (?:songs|lyrics|for))\b/,
+    topliner: /\b(?:top ?liner|top ?lines|top ?lining|melody writer|(?:writes?|writing|wrote|crafts|pens|creates) (?:\w+ ){0,2}vocal melodies)\b/,
+    singer: /\b(?:singer|sings|can sing|(?:does|provides?|records?|sang|performs?|delivers?|recorded|provided) (?:lead |demo |backing |guest |her own |his own |their own )?vocals|on (?:lead )?vocals|(?:his|her|their|known for) (?:\w+ ){0,2}vocals|lead vocalist)\b/,
+    rapper: /\b(?:rapper|emcee|mc|can rap|performs rap|delivers rap vocals|known for (?:\w+ )?rapping)\b|(?:^|\b(?:who|he|she|also|and|both)) raps\b|^raps (?:on|and|over|in)\b/,
+    "spoken-word": /\bspoken word (?:artist|performer|poet|vocalist)\b/,
+    "multi-instrumentalist": /\bmulti ?instrumentalist\b/,
+    artist: /\b(?:(?:solo|recording|independent|performing|touring|pop|dance|indie|country|hiphop) artist|artist (?:and |based |from |writer|songwriter|producer)|(?:is an?|as an?) artist|releases (?:his|her|their) own music)\b/,
+  };
+  const strengthCues = {
+    "hooks": /\b(?:hooks?|choruses|earworms?)\b/,
+    "melody": /\b(?:melody|melodies|melodic writing|melodic instincts)\b/,
+    "lyrics": /\b(?:lyrics?|lyricist|lyrical|pen game)\b/,
+    "storytelling": /\b(?:storytelling|storyteller|narrative|story driven)\b/,
+    "vocal production": /\bvocal (?:production|producer|arranger|arranging|engineering)\b/,
+    "harmonies": /\b(?:harmony|harmonies|harmonizes)\b/,
+    "beatmaking": /\b(?:beat ?mak\w+|(?:makes|builds|programs|creates) (?:\w+ ){0,2}beats|drum programming)\b/,
+    "sound design": /\bsound design(?:er)?\b/,
+    "guitar": /\bguitar(?:ist)?\b/, "piano": /\b(?:piano|pianist)\b/,
+    "keys": /\b(?:keyboard(?:ist|s)?|plays keys)\b/, "drums": /\b(?:drummer|plays drums|live drums)\b/,
+    "strings": /\b(?:string arrangements|violinist|cellist|strings)\b/,
+    "bass": /\b(?:bassist|bass guitar|plays bass)\b/,
+    "mixing": /\b(?:mix engineer|mixer|mixes|mixed|mixing)\b/,
+    "sync": /\b(?:sync|film scoring|film scores|music for film)\b/,
+  };
+  const styleNames = [
+    "drum and bass","progressive house","deep house","tech house","melodic house","afro house","latin house",
+    "dance pop","electropop","alternative pop","indie pop","alt rnb","neo soul",
+    "hiphop","rnb","kpop","pop","soul","trap","drill","grime","house","techno","trance","dubstep",
+    "garage","electronic","dance","americana","country","folk","indie","rock","punk","metal","alternative",
+    "reggaeton","latin","afrobeats","afrobeat","jazz","blues","reggae","gospel","classical","funk","disco",
+  ];
+  const genreTokens = new RegExp("\\b("+styleNames.join("|")+")\\b","g");
+  const displayTerm = key => ({rnb:"R&B",hiphop:"hip-hop",kpop:"K-pop","alt rnb":"alt-R&B","co-writer":"songwriting",
+    singer:"vocals",rapper:"rap performance",topliner:"toplining",producer:"production"}[key] || key);
+  const genreKey = t => ({rap:"hiphop","boom bap":"hiphop",dnb:"drum and bass","alt pop":"alternative pop",
+    "alternative rnb":"alt rnb","rhythm and blues":"rnb"}[t] || t);
+  const strengthKey = t => ({hook:"hooks",chorus:"hooks",melodies:"melody",lyric:"lyrics",lyrical:"lyrics",
+    "hook writing":"hooks","writing hooks":"hooks","melody writing":"melody","lyric writing":"lyrics",
+    "play guitar":"guitar","plays guitar":"guitar","play piano":"piano","plays piano":"piano",
+    "vocal producer":"vocal production","sound designer":"sound design",guitarist:"guitar",pianist:"piano",
+    "beat maker":"beatmaking",beatmaker:"beatmaking"}[t] || t);
   const rapWriting = /\b(?:writes?|writing|wrote|written|sings?|sang|toplines?) (?:\w+ ){0,4}(?:for|with) (?:\w+ ){0,2}(?:rappers?|emcees?)\b/;
-  const rapInBio = bio => descriptions(bio).some(t=>rapGenre.test(t));
+  const focusCue = /\b(?:primary|primarily|mainly|speciali[sz]\w*|best known|known for|focus\w*|predominantly|strongest|strengths?|excels?|signature|go to|expertise|core|at heart|most of)\b/;
+  const secondaryCue = /\b(?:also|sometimes|occasional\w*|secondary|previously|formerly|dabbl\w*|dips? into|experiment\w* with|once|has also|outside of|branched into|started out)\b/;
+  const roleQualifiers = /\b(for|with|by|behind|of|other|coaches|produces|producing|features|includes|mentors|alongside|supporting|joins|helped|touring with) (?:[a-z]+ ){0,4}?(?:rappers?|singers?|mcs?|emcees?|top ?liners?|producers?|songwriters?|writers?|artists?|musicians?)\b/g;
+  const taskRole = t => ({sing:"singer",sings:"singer",singing:"singer",vocals:"singer",produce:"producer",
+    produces:"producer",production:"producer",write:"co-writer",writes:"co-writer",writer:"co-writer",
+    songwriter:"co-writer",topline:"topliner",toplines:"topliner",toplining:"topliner"}[t] || roles.find(r=>norm(r)===t));
+  function readBio(bio) {
+    const roles=[], genres=[], strengths=[], statements=[];
+    function add(list,key,clause,level=clause.level) {
+      const previous=list.find(t=>t.key===key);
+      if (!previous) list.push({key,label:displayTerm(key),level,clause});
+      else if (previous.level<level) Object.assign(previous,{level,clause});
+      else if (previous.level===2 && level===2 && previous.clause.text!==clause.text) previous.level=3;
+    }
+    const lines=clean(bio).replace(/https?:\/\/\S+|\S+@\S+|(?:\+?\d[\s().-]*){8,}/gi,"")
+      .split(/(?<=[.!?])\s+|[;\n•]/).filter(Boolean);
+    for (const [i,line] of lines.entries()) {
+      const content=line.replace(/["“][^"”]*["”]|‘[^’]*’|\bChance the Rapper\b/gi," ")
+        .split(/\b(?:recent collaborators|(?:selected |additional )?credits\s*[:—–-]|cuts\s*:|(?:cuts|credits|songs|releases) (?:for|include|with)|worked with|collaborat(?:ed|ions?) with|featuring|feat\.|alongside|inspired by|influenced by|drawing inspiration|support from)/i)[0];
+      // A switch from main work to a side activity can happen mid-sentence.
+      for (const part of content.split(/\s*(?:,?\s+(?:but|while|though|however)\s+|(?=\b(?:also|sometimes|occasionally|previously|formerly|primarily|mainly|speciali[sz]ing|focusing on)\b))/i)) {
+        if (speculative.test(part) || /\b(?:doesn['’]?t|can['’]?t|cannot|looking for|seeking|influences?|aspires?|no longer)\b/i.test(part)) continue;
+        const text=norm(part)
+          .replace(/\brhythm and blues\b/g,"rnb").replace(/\balt pop\b/g,"alternative pop")
+          .replace(/\balternative rnb\b/g,"alt rnb").replace(/\bdnb\b/g,"drum and bass");
+        if (!text) continue;
+        const own=text.replace(/\b(?:co )?(?:written|produced|mixed|performed|sung) by\b.*$/,"")
+          .replace(roleQualifiers,(_,verb)=>["produces","producing"].includes(verb)?verb:" ").replace(/\b(?:vocal|executive|film|video|tv|event) producer\b/g," ");
+        const identity=i===0 && /\b(?:producer|writer|songwriter|singer|rapper|topliner|artist|beatmaker|multi instrumentalist|lyricist|musician|produces|writes|sings|makes beats)\b/.test(own);
+        const level=secondaryCue.test(text)?1:focusCue.test(text)||identity?3:2;
+        const clause={text,level,quote:line.trim()};
+        statements.push(clause);
+        for (const [role,pattern] of Object.entries(roleCues)) {
+          if (pattern.test(own)) add(roles,role,clause);
+        }
+        for (const [skill,pattern] of Object.entries(strengthCues)) if (pattern.test(text)) add(strengths,skill,clause);
+        const instruments=strengths.filter(s=>s.clause===clause && ["guitar","keys","piano","bass","drums","strings"].includes(s.key));
+        if (instruments.length>=2 && /\bplays\b/.test(own)) add(roles,"multi-instrumentalist",clause);
+        const genreText=text.replace(/\b(?:rap music|rap|boom bap)\b/g,"hiphop").replace(/\b(?:in the country|home country|across the country|country of|latin grammy\w*|house of blues|house of|in house (?:team|staff|studio|label|writer)|social house|pop up|rock and roll hall of fame)\b/g," ");
+        for (const [key] of genreText.matchAll(genreTokens)) add(genres,key,clause);
+        if (rapWriting.test(text) || roles.some(r=>r.key==="rapper" && r.clause===clause)) add(genres,"hiphop",clause);
+      }
+    }
+    for (const entries of [roles,genres,strengths]) entries.sort((a,b)=>b.level-a.level);
+    return {roles,genres,strengths,statements};
+  }
+  function bioFact(p, key) {
+    if (!key) return null;
+    const genre=genreKey(key), strength=strengthKey(key);
+    const role=taskRole(key);
+    return p.bio.genres.find(g=>g.key===genre || has(g.key,genre)) ||
+      p.bio.strengths.find(s=>s.key===strength) || p.bio.roles.find(r=>r.key===role);
+  }
+  const rapInBio = bio => /\b(?:hip[\s-]?hop|rap|drill|trap)\b/i.test(bio) && readBio(bio).genres.some(g=>["hiphop","drill","trap"].includes(g.key));
   const rapArtists = new Set([
     "2 Chainz","Drake","Migos","Lil Yachty","Travis Scott","Future","Megan Thee Stallion",
     "Kendrick Lamar","Lil Baby","Lil Wayne","J Cole","21 Savage","Cardi B","Nicki Minaj",
     "Latto","Flo Milli","Gunna","GloRilla","Lil Durk","Polo G","Don Toliver","Jack Harlow","Lil Uzi Vert",
   ].map(norm));
-  const vocalSignals = [
-    ["Rap performance", /^(?:(?:melodic|female|male) )?(?:rapper|mc|emcee|rapping|rap vocals)$/,
-      /\b(?:rapper|emcee|mc|(?<!writes )raps|can rap|performs rap|delivers rap vocals|known for (?:\w+ )?rapping)\b/],
-    ["Vocals", /^(?:(?:male|female|lead|guest|demo|backing|background|session) )?(?:singer(?: songwriter)?|vocals?|singing)$/,
-      /\b(?:singer|sings|can sing|(?:does|provides?|records?|sang|performs?|delivers?|recorded|provided) (?:lead |demo |backing |guest |her own |his own |their own )?vocals|on (?:lead )?vocals|(?:his|her|their|known for) (?:\w+ ){0,2}vocals)\b/],
-    ["Topline", /^(?:top ?liner|toplining|topline writer)$/,
-      /\b(?:top ?liner|toplines|toplining|writes (?:vocal )?toplines)\b/],
-  ];
-  function vocalEvidence(p, singingOnly=false) {
-    const own = descriptions(p.writer.bio).map(line=>line.replace(/\b(?:for|with|by|behind|of|other|coaches|produces|producing|features|includes|mentors|alongside) (?:[a-z]+ ){0,4}?(?:rappers?|singers?|mcs?|emcees?|top ?liners?)\b/g," "));
-    for (const [label,tag,phrase] of vocalSignals) {
-      if (singingOnly && label === "Rap performance") continue;
-      const match = p.tags.find(t=>tag.test(t));
-      if (match) return {label, source:match+((p.writer.roles || []).some(r=>norm(r)===match) ? " role" : " tag")};
-      if (own.some(line=>phrase.test(line))) return {label, source:"bio"};
-    }
-    return null;
+  function roleFit(p,role,task=role) {
+    const direct = p.bio.roles.find(r=>r.key===role);
+    const melodyOnly=role==="topliner" && ["singer","rapper"].includes(task) && direct && !/\btop ?lin(?:er|es|ing)\b/.test(direct.clause.text);
+    if (direct && !melodyOnly) return {key:role,source:"bio",fact:direct};
+    if ((p.writer.roles || []).includes(role)) return {key:role,source:role+" role"};
+    const tag = {
+      singer:/^(?:(?:male|female|lead|guest|demo|backing|background|session) )?(?:singer(?: songwriter)?|vocals?|singing)$/,
+      rapper:/^(?:(?:melodic|female|male) )?(?:rapper|mc|emcee|rapping|rap vocals)$/,
+      topliner:/^(?:top ?liner|toplining|topline writer)$/,
+      "multi-instrumentalist":/^multi instrumentalist$/, "spoken-word":/^spoken word$/,
+    }[role];
+    const match = tag && p.tags.find(t=>tag.test(t));
+    return match ? {key:role,source:match+" tag"} : null;
   }
   function rapExperience(p) {
-    const lines = descriptions(p.writer.bio);
-    if (lines.some(t=>rapGenre.test(t))) return "Rap / hip-hop (bio)";
-    if (lines.some(t=>rapWriting.test(t))) return "Work with rappers (bio)";
-    const tag = p.tags.find(t=>rapGenre.test(t));
-    if (tag) return "Rap / hip-hop (" + tag + " tag)";
-    return "";
+    const fact = p.bio.genres.find(g=>["hiphop","drill","grime","trap"].includes(g.key));
+    if (fact) return {reason:rapWriting.test(fact.clause.text) ? "Work with rappers (bio)" : "Rap / hip-hop (bio)",fact};
+    const tag = p.tags.find(t=>/\b(?:rap|hiphop|drill|trap|grime)\b/.test(t));
+    return tag ? {reason:"Rap / hip-hop (" + tag + " tag)"} : null;
   }
   function rapFit(p, s) {
-    const voice = vocalEvidence(p);
+    const voice = roleFit(p,"rapper") || roleFit(p,"singer") || roleFit(p,"topliner","rapper");
     if (!voice) return null;
-    if (voice.label === "Rap performance") return {reason:"Rap performance ("+voice.source+")", penalty:0};
+    if (voice.key === "rapper") return {reason:"Rap performance ("+voice.source+")", penalty:0,voice};
     if (s.performerOnly) return null;
     const genre = rapExperience(p);
     const proof = p.evidence.find(e=>rapArtists.has(e.key) && !/remix|production/i.test(e.kind));
     if (!genre && !proof) return null;
-    const topline = voice.label === "Topline";
+    const topline = voice.key === "topliner";
     return {
-      reason:[genre || "Hip-hop connection", proof && "Listed work with " + proof.person,
-        voice.label+" ("+voice.source+")", topline ? "Confirm vocal delivery" : "Confirm rap delivery"].filter(Boolean).join(" · "),
-      proof, penalty:(topline ? 20 : 10) + (genre ? 0 : 5),
+      reason:[genre?.reason || "Hip-hop connection", proof && "Listed work with " + proof.person,
+        (topline?"Topline":"Vocals")+" ("+voice.source+")", topline ? "Confirm vocal delivery" : "Confirm rap delivery"].filter(Boolean).join(" · "),
+      proof, voice, genre, penalty:(topline ? 20 : 10) + (genre?.fact ? 0 : genre ? 5 : 7),
     };
+  }
+  // Older imports copied keywords from credits, affiliations and song titles into
+  // tags. Discount those collisions in memory only. Leave the shared tags intact.
+  function unreliableGenre(key,bio,analysis) {
+    const genre=genreKey(key);
+    if (!styleNames.includes(genre) || analysis.genres.some(g=>has(g.key,genre))) return false;
+    if (genre==="hiphop" && /\b(?:future|drake|lil yachty|migos|2 chainz|travis scott|megan thee stallion)\b/i.test(bio)) return true;
+    return has(norm(bio),key) || (genre==="hiphop" && /\b(?:rap|hip[ -]?hop)\b/i.test(bio));
   }
   function skill(p, term) {
     const key = norm(term);
+    if (bioFact(p,key)) return "bio";
+    const role=taskRole(key);
+    if (role) return roleFit(p,role) ? "tag" : "";
     if (p.tags.includes(key)) return "tag";
-    if (key === "rap" || key === "hiphop") {
-      if (p.tags.some(t=>/\b(?:rap|hiphop|rapper)\b/.test(t))) return "tag";
-      return descriptions(p.writer.bio).some(t=>/\b(?:rap|hiphop)\b/.test(t) || rapWriting.test(t)) ||
-        vocalEvidence(p)?.label==="Rap performance" ? "bio" : "";
-    }
+    if (key === "rap" || key === "hiphop") return p.tags.some(t=>/\b(?:rap|hiphop|rapper)\b/.test(t)) ? "tag" : "";
     if (["male singer","female singer","rapper","spoken word","multi instrumentalist"].includes(key)) {
-      return has(p.context, key) ? "bio" : "";
+      return ["male singer","female singer"].includes(key) && has(p.context,key) ? "bio" : "";
     }
     if (p.tags.some(tag => has(tag, key))) return "tag";
+    if (styleNames.includes(genreKey(key))) return "";
     return has(p.context, key) ? "bio" : "";
   }
 
@@ -452,38 +558,79 @@ const Matching = (() => {
   function soundMatch(p, term) {
     const key=norm(term);
     const direct=skill(p,term);
-    if (direct) return {weight:direct==="tag"?1:0.9,reason:term+" ("+direct+")"};
+    if (direct) {
+      const fact = bioFact(p,key);
+      const weight = fact ? [0,0.65,0.9,1][fact.level] : direct==="bio" ? 0.9 : 0.72;
+      return {weight,reason:term+" ("+direct+")",fact};
+    }
     if (p.research?.some(tag=>has(tag,key))) return {weight:0.85,reason:term+" (research)"};
-    if (p.inferred.some(tag=>has(tag,key))) return {weight:0.5,reason:term+" (AI suggestion)"};
+    const suggestion=p.suggested.find(item=>!["influence","artist fit"].includes(item.kind) && has(norm(item.value),key));
+    if (suggestion) {
+      const quote=suggestion.evidence;
+      const fact=p.writer.bio?.includes(quote) ? {label:"AI suggestion · "+suggestion.value,clause:{quote}} : null;
+      return {weight:0.5,reason:term+" (AI suggestion)",fact};
+    }
     const family=sounds.find(f=>f.includes(key));
     const nearby=family?.find(t=>skill(p,t));
     if (nearby) return {weight:0.65,reason:term+" via "+nearby+" ("+skill(p,nearby)+")"};
     return null;
   }
+  const factLabel = f => ["","Also does","Bio mentions","Main focus"][f.level]+" — "+f.label;
+  const sessionSkills = {
+    producer:["beatmaking","sound design","vocal production","mixing"],
+    "co-writer":["lyrics","melody","hooks","storytelling"],
+    topliner:["hooks","melody","lyrics","harmonies"],
+    singer:["harmonies","hooks"], rapper:["lyrics","storytelling","hooks"],
+    "multi-instrumentalist":["guitar","piano","keys","bass","strings","drums"],
+  };
+  function fitPoints(p,fact,fit) {
+    if (!fact) return 0;
+    // "Produces house, also sings on pop records" supports a house production
+    // brief more strongly than a pop production brief.
+    const sameWork=fit.fact?.clause===fact.clause;
+    const differentJob=fit.fact && !sameWork && p.bio.roles.some(r=>r.clause===fact.clause && r.key!==fit.key);
+    if (differentJob) return 1;
+    return [0,2,5,10][fact.level] + (sameWork ? 5 : 0);
+  }
   function rate(p, s) {
     const {writer} = p;
-    const primary = (writer.roles || []).includes(s.role);
-    const qualified = (equivalents[s.role] || [s.role]).some(role => (writer.roles || []).includes(role));
-    const specialist = ["multi-instrumentalist", "spoken-word"].includes(s.role) && p.tags.includes(norm(s.role));
+    if (s.published && !writer.published) return null;
     const rap = s.role === "rapper" ? rapFit(p,s) : null;
-    const voice = !qualified && ["singer","topliner"].includes(s.role) ? vocalEvidence(p,s.role==="singer") : null;
-    const vocalMatch = !!voice;
-    if ((!qualified && !specialist && !rap && !vocalMatch) || (s.published && !writer.published)) return null;
-    if (s.exclude.some(t => skill(p, t) || p.name === norm(t))) return null;
-    const reasons = [], covered = [], proofs=[];
+    const vocalProduction = s.role==="producer" && s.required.flat().some(t=>strengthKey(norm(t))==="vocal production")
+      && bioFact(p,"vocal production");
+    const fit = s.role === "rapper" ? rap?.voice :
+      (equivalents[s.role] || [s.role]).map(key=>roleFit(p,key,s.role)).find(Boolean) ||
+      (vocalProduction && {key:"producer",source:"bio",fact:vocalProduction});
+    if (!fit || s.exclude.some(t => skill(p,t) || p.name===norm(t))) return null;
+
+    const reasons=[], covered=[], proofs=[], facts=[];
+    const cite = fact => {
+      if (fact && !facts.includes(fact)) facts.push(fact);
+    };
+    cite(fit.fact);
     if (rap) {
       reasons.push(rap.reason);
       covered.push("rap / hip-hop vocals");
+      cite(rap.genre?.fact);
       if (rap.proof) proofs.push(rap.proof);
-    } else if (vocalMatch) {
-      reasons.push(voice.label+" ("+voice.source+")");
-      covered.push(voice.label);
+    } else if (fit.fact) {
+      reasons.push(factLabel(fit.fact));
+      covered.push(fit.fact.label);
+    } else if (fit.key!==s.role || fit.source.endsWith(" tag")) {
+      reasons.push("Via "+fit.source);
     }
+    if (s.role==="singer" && fit.key==="topliner") reasons.push("Confirm vocal delivery");
+    let skillPoints = 0;
     for (const or of s.required) {
-      const found = or.find(term => skill(p, term));
-      if (!found) return null;
-      reasons.push(found + " (" + skill(p, found) + ")");
-      covered.push(found);
+      const matches=or.filter(term=>skill(p,term)).map(term=>({term,fact:bioFact(p,norm(term))}));
+      if (!matches.length) return null;
+      const {term,fact} = matches.sort((a,b)=>fitPoints(p,b.fact,fit)-fitPoints(p,a.fact,fit))[0];
+      reasons.push(fact ? factLabel(fact) : term+" ("+skill(p,term)+")");
+      cite(fact);
+      covered.push(term);
+      const points=fitPoints(p,fact,fit);
+      if (points===1) reasons.push("Confirm experience combining these skills");
+      skillPoints += points / s.required.length;
     }
     for (const or of s.credits) {
       const proof = or.map(term => exactCredit(p, term)).find(Boolean);
@@ -521,6 +668,7 @@ const Matching = (() => {
     for (const term of preferences) {
       const match=soundMatch(p,term);
       if (!match) continue;
+      cite(match.fact);
       earned += match.weight;
       reasons.push(match.reason);
       covered.push(term);
@@ -535,11 +683,21 @@ const Matching = (() => {
       if (prior) { penalty+=22; proofs.push(prior); reasons.push("Prior work listed with "+artist); }
       else reasons.push("No listed work with "+artist+" · confirm directly");
     }
-    const base = rap ? 50 - rap.penalty : primary ? 50 : 45;
-    const score = Math.max(0,Math.round(base + (possible ? 50 * earned / possible : 50) - penalty));
-    const role = rap ? (writer.roles || []).filter(r=>r!=="rapper" && r!=="artist").join(", ") || "Vocal fit" :
-      vocalMatch || primary ? roleLabel(s) : s.role + " via " + (specialist ? "specialty" : writer.roles.join(", "));
-    return { writer, score, profile: p, role: s.role, covered, proofs, pinned:s.pin===writer.id, reasons: [role, ...unique(reasons),
+    // Give the short list a concrete session contribution, even on a bare
+    // role request. Keep this a small tie-breaker and never relax a filter.
+    const strengths = p.bio.strengths.filter(f=>f.level===3 && sessionSkills[s.role]?.includes(f.key)
+      && !s.less.some(t=>strengthKey(norm(t))===f.key)).slice(0,2);
+    const extra=strengths.filter(f=>!facts.includes(f));
+    if (extra.length) {
+      reasons.push("Strengths — "+extra.map(f=>f.label).join(", "));
+      extra.forEach(cite);
+    }
+    const rolePoints = s.preferBeyondDance ? 0 : fit.fact?.level===3 ? 8 : fit.fact?.level===1 ? 1 : 0;
+    const base = rap ? 50 - rap.penalty + (rap.genre?.fact?.level===3 ? 5 : 0) :
+      (fit.key===s.role ? 50 : 45) + rolePoints + skillPoints;
+    const score = Math.max(0,Math.round(base + strengths.length * 2 + (possible ? 50 * earned / possible : 50) - penalty));
+    const role = rap ? (writer.roles || []).filter(r=>r!=="rapper" && r!=="artist").join(", ") || "Vocal fit" : roleLabel(s);
+    return { writer, score, profile: p, role: s.role, covered, proofs, facts, pinned:s.pin===writer.id, reasons: [role, ...unique(reasons),
       possible && !earned && !s.preferBeyondDance ? "No preference evidence" : ""].filter(Boolean).join(" · ") };
   }
 
@@ -691,6 +849,6 @@ const Matching = (() => {
     return pairs;
   }
 
-  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, creativeText, sourceKey, isCurrent, aiItems, suggestions, roleLabel, slotLabel, rapInBio, rank, valid, ids, signature, describe, propose, swaps };
+  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, creativeText, sourceKey, isCurrent, aiItems, suggestions, roleLabel, slotLabel, readBio, rapInBio, rank, valid, ids, signature, describe, propose, swaps };
 })();
 if (typeof module !== "undefined") module.exports = Matching;

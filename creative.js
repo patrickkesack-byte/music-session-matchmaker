@@ -97,7 +97,9 @@ const Creative = ((M) => {
     const mentions=unique(rows.flatMap(s=>s.links)).filter(t=>!reviewed.has(norm(t)));
     // Don't transfer a member's personal history to a group.
     const people=unique([...(solo?p.evidence.map(e=>e.person):[]),...mentions]);
-    const traits=withTraits ? unique([...rows.flatMap(s=>s.terms),...(solo?palette.filter(t=>p.tags.includes(norm(t))):[])]) : [];
+    // A group's sound stays separate from a member's individual bio.
+    const main=solo ? [...p.bio.genres,...p.bio.strengths].filter(t=>t.level===3).map(t=>t.label) : [];
+    const traits=withTraits ? unique([...main,...rows.flatMap(s=>s.terms),...(solo?palette.filter(t=>p.tags.includes(norm(t))):[])]) : [];
     return {w,label,solo,rows,people,traits,p};
   }
   const denied=(writer,label)=>(writer.creditReviews||[]).some(r=>r.type==="Dismissed" && same(r.artist,label));
