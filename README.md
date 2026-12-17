@@ -6,6 +6,7 @@ SESSIONS helps a publishing team find collaborators, build writing rooms, and re
 
 Describe the people, sound, location and dates in one brief. The authenticated AI endpoint extracts up to six individual slots. Open **How the brief was read** to check the interpretation. Use **Edit filters** to change role criteria, dates or location locally. **Refine** sends just the follow-up and role names to the existing authenticated AI endpoint.
 
+- “Hotlap wants to work with a rapper in LA” looks for rap performers and writers with both hip-hop experience and vocal or topline evidence. A listed collaborator from a limited set of hip-hop artists can suggest a connection. Check the credit and confirm delivery. **Edit filters → Require rap performance** limits results to direct performance evidence in roles, tags or bios. The filter runs locally. Genre vocalist searches also consider explicit vocal skills in songwriter profiles.
 - “Non-dance vocalists in LA in January” ranks singers and topliners with other genre evidence higher. Dance experience is welcome. The reason lists the relevant genres and sources. Use “no dance credits” for the stricter dance profile filter. A bare month like “in January” uses a date range.
 - “House or techno producer and a soulful topliner in LA, include one of our writers” returns independent role lists and rooms that meet the published minimum.
 - “LA producer who worked with Kim Petras” looks for credit or collaborator evidence. Stylistic references influence ranking separately.

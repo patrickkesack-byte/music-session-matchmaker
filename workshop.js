@@ -99,18 +99,20 @@ const Workshop = (() => {
     const groups=v=>split(v).map(t=>t.split(/\s+or\s+/i));
     const roles=session.plan.slots.map((s,i)=>{
       const box=el("fieldset","studio-fields");
-      box.append(el("legend","", (i+1)+" · "+s.role+" · "+lists[i].length+" eligible"));
+      box.append(el("legend","", (i+1)+" · "+Matching.roleLabel(s)+" · "+lists[i].length+" eligible"));
       const fields={};
       for (const [key,label] of Object.entries({required:"Required",preferred:"Preferred",less:"Less of",exclude:"Exclude",credits:"Worked with",references:"Sound references",sound:"Musical traits",freshWith:"Prefer new to"})) {
         fields[key]=field(box,label,(s[key]||[]).map(t=>Array.isArray(t)?t.join(" or "):t).join(", "));
       }
       const beyond=field(box,"Prefer breadth beyond dance",s.preferBeyondDance?"Yes":"No","",["Yes","No"]);
+      const performer=s.role==="rapper" && field(box,"Require rap performance",s.performerOnly?"Yes":"No","",["Yes","No"]);
       const lock=field(box,"Pinned writer","","",["Anyone eligible"]);
       for (const e of lists[i]) lock.add(new Option(e.writer.name,e.writer.id));
       lock.value=s.pin||"Anyone eligible";
       body.append(box);
       return ()=>{
         const next={...s,pin:lock.value==="Anyone eligible"?"":lock.value,preferBeyondDance:beyond.value==="Yes"};
+        if (performer) next.performerOnly=performer.value==="Yes";
         for (const [k,input] of Object.entries(fields)) next[k]=["credits","required"].includes(k)?groups(input.value):split(input.value);
         return next;
       };
@@ -128,7 +130,7 @@ const Workshop = (() => {
       try {
         const changed=proposed();
         const {lists}=Intelligence.rank(changed,loadSongwriters());
-        preview.textContent=lists.map((l,i)=>changed.plan.slots[i].role+" · "+l.length+" eligible").join("  /  ");
+        preview.textContent=lists.map((l,i)=>Matching.roleLabel(changed.plan.slots[i])+" · "+l.length+" eligible").join("  /  ");
       } catch(e) {preview.textContent=e.message;}
     };
     let timer;

@@ -25,6 +25,7 @@ const Matching = (() => {
       less:list(s.less), freshWith:list(s.freshWith), pin:clean(s.pin), sound:list(s.sound),
       published: s.published === true,
       preferBeyondDance: s.preferBeyondDance === true,
+      performerOnly: s.role === "rapper" && s.performerOnly === true,
     }));
     const minPublished = Math.max(parsed.publishedScope === "include" ? 1 : 0, Number(parsed.minPublished) || 0);
     if (slots.length === 1 && minPublished) slots[0].published = true;
@@ -66,7 +67,23 @@ const Matching = (() => {
     if (multiProducer) {
       for (const slot of result.slots) if (slot.role === "multi-instrumentalist") slot.role = "producer";
     }
-    const requested = explicitRoles(prompt);
+    let requested = explicitRoles(prompt);
+    // Normalize alternate parses of a single vocal brief before counting people.
+    // A producer for a rapper, or a rapper AND a singer, is a different brief.
+    const rapVoice = /\b(?:rap|hiphop)(?: music)? (?:and |with )?(?:does |can do )?(?:vocals?|singers?)\b|\b(?:vocals?|singers?) (?:for|in|who (?:does|do|works? in)) (?:rap|hiphop)\b/.test(prompt);
+    const oneRapRole = requested.length === 1 && (requested[0] === "rapper" || (rapVoice && requested[0] === "singer"))
+      && !/\b(?:or|prefer|preferably|ideally|like|similar to|references?|worked with|produced for) (?:a |an )?(?:rappers?|rap|hiphop)\b/.test(prompt)
+      && !/\b(?:rap|hiphop) or\b/.test(prompt);
+    if (oneRapRole && !/\b(?:no|avoid|without|exclude|not|non) (?:a )?(?:rappers?|rap|hiphop)\b/.test(prompt)) {
+      const candidates = result.slots.filter(s=>s.role === "rapper");
+      if (candidates.length) result.slots = candidates;
+      else if (result.slots.length) {
+        const slot = result.slots.find(s=>["singer","topliner"].includes(s.role)) || result.slots[0];
+        slot.role = "rapper";
+        result.slots = [slot];
+      }
+      requested = ["rapper"];
+    }
     // A vocalist search should include singers and topliners, not every rapper.
     if (requested.length === 1 && requested[0] === "singer" && /\bvocalists?\b/i.test(text)) {
       for (const slot of result.slots) if (slot.role === "topliner") slot.role = "singer";
@@ -131,8 +148,9 @@ const Matching = (() => {
       if (result.slots.length === 1 && !avoidPrior && worked && !slot.credits.length) {
         slot.credits = worked[1].split(/\s+and\s+/i).map(part => list(part.split(/\s+or\s+/i)));
       }
-      const genreRole = new RegExp("\\b(" + genres + ")(?: or (" + genres + "))? " + role + "s?\\b").exec(prompt);
-      const afterRole = result.slots.length === 1 && new RegExp("\\b" + role + "s? for (" + genres + ")(?: or (" + genres + "))?\\b").exec(prompt);
+      const rolePattern = slot.role==="co-writer" ? "(?:co ?writer|writer|songwriter|lyricist)" : role;
+      const genreRole = new RegExp("\\b(" + genres + ")(?: or (" + genres + "))? " + rolePattern + "s?\\b").exec(prompt);
+      const afterRole = result.slots.length === 1 && new RegExp("\\b" + rolePattern + "s? for (" + genres + ")(?: or (" + genres + "))?\\b").exec(prompt);
       const genre = genreRole || afterRole;
       if (genre && !/\b(?:prefer|preferably|ideally)\b/.test(prompt)) {
         const required = genre.slice(1).filter(t => t && allowed(t));
@@ -183,6 +201,15 @@ const Matching = (() => {
           else merged.push(g);
         }
         slot[key] = merged;
+      }
+      if (slot.role === "rapper") {
+        slot.performerOnly = /\b(?:only rappers?|rappers? only|(?:must|can|actually|personally) (?:be able to |actually |personally )?rap|must be (?:a )?rapper)\b/.test(prompt);
+        // The vocal task already covers these terms. Keep independent filters,
+        // e.g. "female singer", specific subgenres, and past collaborations.
+        const extra = t => !/^(?:rappers?|rap|hiphop|rap music|hiphop music|vocals?|singers?|(?:rap|hiphop) (?:vocals?|singers?))$/.test(norm(t));
+        slot.required = slot.required.filter(g=>g.some(extra));
+        slot.preferred = slot.preferred.filter(extra);
+        slot.credits = slot.credits.map(g=>g.filter(t=>!/^((?:a |an )?rapper|rappers)$/.test(norm(t)))).filter(g=>g.length);
       }
     }
     return result;
@@ -304,13 +331,77 @@ const Matching = (() => {
     }).slice(0, 10);
   }
 
-  const slotLabel = s => [s.published && "Published", s.role, s.preferBeyondDance && "Prefer other genres · Dance experience welcome", ...s.required.map(g => g.join(" or ")),
+  const roleLabel = s => s.role !== "rapper" ? s.role : s.performerOnly ? "Rap performers only" : "Rap / hip-hop vocals";
+  const slotLabel = s => [s.published && "Published", roleLabel(s), s.preferBeyondDance && "Prefer other genres · Dance experience welcome", ...s.required.map(g => g.join(" or ")),
     ...s.credits.map(g => "worked with " + g.join(" or ")), ...s.exclude.map(t => "no " + t),
     ...(s.less || []).map(t=>"Less "+t), ...(s.freshWith || []).map(t=>"Prefer new to "+t)].filter(Boolean).join(" · ");
   const exactCredit = (p, term) => p.evidence.find(e => e.key === artistKey(term));
+
+  // Match the work someone can do in a session without editing their profile.
+  // Keep job descriptions separate from song titles, wish lists and other people's roles.
+  function descriptions(bio) {
+    return clean(bio).replace(/["“][^"”]*["”]|https?:\/\/\S+|\bChance the Rapper\b/gi, " ")
+      .split(/[.!?;\n•]/).map(line=>line.split(/\b(?:(?:selected )?credits\s*[:—–-]|cuts\s*:|(?:recent collaborators|worked with|collaborated with|produced for|featuring|feat)\b)/i)[0])
+      .filter(line=>!speculative.test(line) && !/\b(?:doesn['’]?t|can['’]?t|cannot|looking for|seeking|influences?)\b/i.test(line))
+      .map(norm).filter(Boolean);
+  }
+  const rapGenre = /\b(?:rap|hiphop|drill|boom bap|grime|trap(?! (?:edm|dance|electronic)))\b/;
+  const rapWriting = /\b(?:writes?|writing|wrote|written|sings?|sang|toplines?) (?:\w+ ){0,4}(?:for|with) (?:\w+ ){0,2}(?:rappers?|emcees?)\b/;
+  const rapInBio = bio => descriptions(bio).some(t=>rapGenre.test(t));
+  const rapArtists = new Set([
+    "2 Chainz","Drake","Migos","Lil Yachty","Travis Scott","Future","Megan Thee Stallion",
+    "Kendrick Lamar","Lil Baby","Lil Wayne","J Cole","21 Savage","Cardi B","Nicki Minaj",
+    "Latto","Flo Milli","Gunna","GloRilla","Lil Durk","Polo G","Don Toliver","Jack Harlow","Lil Uzi Vert",
+  ].map(norm));
+  const vocalSignals = [
+    ["Rap performance", /^(?:(?:melodic|female|male) )?(?:rapper|mc|emcee|rapping|rap vocals)$/,
+      /\b(?:rapper|emcee|mc|(?<!writes )raps|can rap|performs rap|delivers rap vocals|known for (?:\w+ )?rapping)\b/],
+    ["Vocals", /^(?:(?:male|female|lead|guest|demo|backing|background|session) )?(?:singer(?: songwriter)?|vocals?|singing)$/,
+      /\b(?:singer|sings|can sing|(?:does|provides?|records?|sang|performs?|delivers?|recorded|provided) (?:lead |demo |backing |guest |her own |his own |their own )?vocals|on (?:lead )?vocals|(?:his|her|their|known for) (?:\w+ ){0,2}vocals)\b/],
+    ["Topline", /^(?:top ?liner|toplining|topline writer)$/,
+      /\b(?:top ?liner|toplines|toplining|writes (?:vocal )?toplines)\b/],
+  ];
+  function vocalEvidence(p, singingOnly=false) {
+    const own = descriptions(p.writer.bio).map(line=>line.replace(/\b(?:for|with|by|behind|of|other|coaches|produces|producing|features|includes|mentors|alongside) (?:[a-z]+ ){0,4}?(?:rappers?|singers?|mcs?|emcees?|top ?liners?)\b/g," "));
+    for (const [label,tag,phrase] of vocalSignals) {
+      if (singingOnly && label === "Rap performance") continue;
+      const match = p.tags.find(t=>tag.test(t));
+      if (match) return {label, source:match+((p.writer.roles || []).some(r=>norm(r)===match) ? " role" : " tag")};
+      if (own.some(line=>phrase.test(line))) return {label, source:"bio"};
+    }
+    return null;
+  }
+  function rapExperience(p) {
+    const lines = descriptions(p.writer.bio);
+    if (lines.some(t=>rapGenre.test(t))) return "Rap / hip-hop (bio)";
+    if (lines.some(t=>rapWriting.test(t))) return "Work with rappers (bio)";
+    const tag = p.tags.find(t=>rapGenre.test(t));
+    if (tag) return "Rap / hip-hop (" + tag + " tag)";
+    return "";
+  }
+  function rapFit(p, s) {
+    const voice = vocalEvidence(p);
+    if (!voice) return null;
+    if (voice.label === "Rap performance") return {reason:"Rap performance ("+voice.source+")", penalty:0};
+    if (s.performerOnly) return null;
+    const genre = rapExperience(p);
+    const proof = p.evidence.find(e=>rapArtists.has(e.key) && !/remix|production/i.test(e.kind));
+    if (!genre && !proof) return null;
+    const topline = voice.label === "Topline";
+    return {
+      reason:[genre || "Hip-hop connection", proof && "Listed work with " + proof.person,
+        voice.label+" ("+voice.source+")", topline ? "Confirm vocal delivery" : "Confirm rap delivery"].filter(Boolean).join(" · "),
+      proof, penalty:(topline ? 20 : 10) + (genre ? 0 : 5),
+    };
+  }
   function skill(p, term) {
     const key = norm(term);
     if (p.tags.includes(key)) return "tag";
+    if (key === "rap" || key === "hiphop") {
+      if (p.tags.some(t=>/\b(?:rap|hiphop|rapper)\b/.test(t))) return "tag";
+      return descriptions(p.writer.bio).some(t=>/\b(?:rap|hiphop)\b/.test(t) || rapWriting.test(t)) ||
+        vocalEvidence(p)?.label==="Rap performance" ? "bio" : "";
+    }
     if (["male singer","female singer","rapper","spoken word","multi instrumentalist"].includes(key)) {
       return has(p.context, key) ? "bio" : "";
     }
@@ -373,10 +464,21 @@ const Matching = (() => {
     const {writer} = p;
     const primary = (writer.roles || []).includes(s.role);
     const qualified = (equivalents[s.role] || [s.role]).some(role => (writer.roles || []).includes(role));
-    const specialist = ["multi-instrumentalist", "rapper", "spoken-word"].includes(s.role) && p.tags.includes(norm(s.role));
-    if ((!qualified && !specialist) || (s.published && !writer.published)) return null;
+    const specialist = ["multi-instrumentalist", "spoken-word"].includes(s.role) && p.tags.includes(norm(s.role));
+    const rap = s.role === "rapper" ? rapFit(p,s) : null;
+    const voice = !qualified && ["singer","topliner"].includes(s.role) ? vocalEvidence(p,s.role==="singer") : null;
+    const vocalMatch = !!voice;
+    if ((!qualified && !specialist && !rap && !vocalMatch) || (s.published && !writer.published)) return null;
     if (s.exclude.some(t => skill(p, t) || p.name === norm(t))) return null;
     const reasons = [], covered = [], proofs=[];
+    if (rap) {
+      reasons.push(rap.reason);
+      covered.push("rap / hip-hop vocals");
+      if (rap.proof) proofs.push(rap.proof);
+    } else if (vocalMatch) {
+      reasons.push(voice.label+" ("+voice.source+")");
+      covered.push(voice.label);
+    }
     for (const or of s.required) {
       const found = or.find(term => skill(p, term));
       if (!found) return null;
@@ -387,7 +489,7 @@ const Matching = (() => {
       const proof = or.map(term => exactCredit(p, term)).find(Boolean);
       if (!proof) return null;
       reasons.push(proof.kind + " — " + proof.text);
-      proofs.push(proof);
+      if (!proofs.includes(proof)) proofs.push(proof);
       covered.push(proof.key);
     }
     let earned = 0;
@@ -433,8 +535,10 @@ const Matching = (() => {
       if (prior) { penalty+=22; proofs.push(prior); reasons.push("Prior work listed with "+artist); }
       else reasons.push("No listed work with "+artist+" · confirm directly");
     }
-    const score = Math.max(0,Math.round((primary ? 50 : 45) + (possible ? 50 * earned / possible : 50) - penalty));
-    const role = primary ? s.role : s.role + " via " + (specialist ? "specialty" : writer.roles.join(", "));
+    const base = rap ? 50 - rap.penalty : primary ? 50 : 45;
+    const score = Math.max(0,Math.round(base + (possible ? 50 * earned / possible : 50) - penalty));
+    const role = rap ? (writer.roles || []).filter(r=>r!=="rapper" && r!=="artist").join(", ") || "Vocal fit" :
+      vocalMatch || primary ? roleLabel(s) : s.role + " via " + (specialist ? "specialty" : writer.roles.join(", "));
     return { writer, score, profile: p, role: s.role, covered, proofs, pinned:s.pin===writer.id, reasons: [role, ...unique(reasons),
       possible && !earned && !s.preferBeyondDance ? "No preference evidence" : ""].filter(Boolean).join(" · ") };
   }
@@ -587,6 +691,6 @@ const Matching = (() => {
     return pairs;
   }
 
-  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, creativeText, sourceKey, isCurrent, aiItems, suggestions, slotLabel, rank, valid, ids, signature, describe, propose, swaps };
+  return { roles, labels, norm, plan, ground, profile, soundMatch, outsideDance, refine, memory, creativeText, sourceKey, isCurrent, aiItems, suggestions, roleLabel, slotLabel, rapInBio, rank, valid, ids, signature, describe, propose, swaps };
 })();
 if (typeof module !== "undefined") module.exports = Matching;

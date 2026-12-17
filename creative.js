@@ -86,7 +86,7 @@ const Creative = ((M) => {
     fresh:{label:"Fresh pairing"},
   };
   const marks={"Great fit":8,"Wrong direction":-8,"Too commercial":-5,"Too electronic":-5,"Already worked together":-4};
-  const context=(session,s)=>JSON.stringify([session.focus?.id||"",norm(session.focus?.label),session.direction||"brief",s.role,
+  const context=(session,s)=>JSON.stringify([session.focus?.id||"",norm(session.focus?.label),session.direction||"brief",s.performerOnly ? "rap performer" : s.role,
     !!s.preferBeyondDance,unique([...s.required.flat(),...s.preferred,...s.references,...s.credits.flat()].map(norm)).sort(),s.less.map(norm).sort(),s.exclude.map(norm).sort(),s.freshWith.map(norm).sort()]);
   function project(w, label=w.name, researched=true, existing=null, withTraits=true) {
     const solo=same(w.name,label);

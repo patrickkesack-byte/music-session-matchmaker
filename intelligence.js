@@ -556,7 +556,7 @@ const Intelligence = (() => {
     room.members.forEach((entry,i) => {
       const {writer} = entry;
       const card = node("article","room-member");
-      const title = node("div","room-role",entry.role);
+      const title = node("div","room-role",Matching.roleLabel(session.plan.slots[i]));
       if (writer.published) title.append(node("span","","Published"));
       card.append(title, node("h4","",writer.name), node("p","hint",[formatLocationLabel(writer.location), writer.roster].filter(Boolean).join(" · ")),
         node("p","room-reasons",entry.reasons.split(" · ").slice(1).join(" · ") || "Matches the requested role."));
@@ -672,7 +672,7 @@ const Intelligence = (() => {
     sessionsList.replaceChildren();
     const filters = node("div","candidate-filter-bar");
     lists.forEach((entries,i) => {
-      const title = session.plan.slots[i].role;
+      const title = Matching.roleLabel(session.plan.slots[i]);
       const label = (lists.length > 1 ? (i+1) + " · " : "") + title + " (" + entries.length + ")";
       const tab = button(label, () => {
         state.slot = i;
@@ -688,6 +688,10 @@ const Intelligence = (() => {
     const hasCalendar = candidates.some(e => e.writer.published && e.writer.calendarId);
     if (hasCalendar) filters.append(button("Check visible calendars", () => checkAvailability(candidates)));
     sessionsList.append(filters);
+    const task = session.plan.slots[slot];
+    if (task.role === "rapper" && !task.performerOnly) {
+      sessionsList.append(node("p","hint","Includes rap performers and writers with hip-hop experience who sing or topline. Check the notes for vocal delivery. Use Edit filters to require rap performance."));
+    }
     const section = node("div","candidate-list");
     if (!candidates.length) section.append(node("p","hint","No eligible writers for " + Matching.slotLabel(session.plan.slots[slot]) + ". Try widening the brief."));
     candidates.forEach((entry,index) => {
@@ -714,7 +718,7 @@ const Intelligence = (() => {
 
   function report(session, entries, isRoom = false) {
     return [session.title,briefSummary(session),isRoom && Matching.describe(entries),
-      ...entries.map((e,i) => [(i+1) + ". " + e.writer.name + " — " + e.role,
+      ...entries.map((e,i) => [(i+1) + ". " + e.writer.name + " — " + Matching.roleLabel(e),
         [e.writer.location,e.writer.roster].filter(Boolean).join(" · "),e.reasons,availabilityText(e.writer),e.writer.bio].join("\n"))
     ].filter(Boolean).join("\n\n");
   }

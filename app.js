@@ -355,7 +355,6 @@ const STRICT_INTENT_SINGLE_TAGS = new Set([
 ]);
 
 const BIO_GENRE_KEYWORD_TAG_MAP = [
-  { pattern: /hip[\s-]?hop|trap|drill|rap\b/, tags: ["hip-hop", "rap"] },
   { pattern: /r&b|rnb|rhythm and blues|soul/, tags: ["r&b"] },
   { pattern: /dance[\s-]?pop/, tags: ["dance pop", "pop", "dance"] },
   { pattern: /\bpop\b|top ?40|radio pop/, tags: ["pop"] },
@@ -371,13 +370,6 @@ const BIO_GENRE_KEYWORD_TAG_MAP = [
 ];
 
 const CREDIT_ARTIST_GENRE_TAG_MAP = [
-  ["2 chainz", ["hip-hop", "rap"]],
-  ["drake", ["hip-hop", "rap"]],
-  ["migos", ["hip-hop", "rap"]],
-  ["lil yachty", ["hip-hop", "rap"]],
-  ["travis scott", ["hip-hop", "rap"]],
-  ["future", ["hip-hop", "rap"]],
-  ["megan thee stallion", ["hip-hop", "rap"]],
   ["dua lipa", ["pop", "dance pop"]],
   ["charli xcx", ["pop", "dance pop"]],
   ["beyonce", ["pop", "r&b"]],
@@ -469,6 +461,11 @@ const deriveGenreTagsFromBio = (bio) => {
   if (!raw.trim()) return [];
   const normalized = ` ${normalizeLocationText(raw)} `;
   const tags = new Set();
+  // A named collaborator is a separate clue in Matching, not a genre tag.
+  if (Matching.rapInBio(bio)) {
+    tags.add("hip-hop");
+    tags.add("rap");
+  }
 
   BIO_GENRE_KEYWORD_TAG_MAP.forEach(({ pattern, tags: inferred }) => {
     if (pattern.test(raw)) inferred.forEach((tag) => tags.add(tag));
